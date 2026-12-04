@@ -1,0 +1,7 @@
+node_modules/
+.env
+dist/
+*.p12
+*.pem
+coverage/
+_consegna/

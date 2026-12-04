@@ -1,0 +1,36 @@
+services:
+  - type: web
+    name: gestionale-ncc
+    runtime: node
+    buildCommand: npm install && npm run build
+    startCommand: npm run seed && npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: TZ
+        value: Europe/Rome
+      - key: ACUBE_ENV
+        value: sandbox
+      - key: MONGO_URI
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: ENCRYPTION_KEY
+        sync: false
+      - key: ACUBE_EMAIL
+        sync: false
+      - key: ACUBE_PASSWORD
+        sync: false
+      - key: ACUBE_WEBHOOK_TOKEN
+        generateValue: true
+      - key: PUBLIC_BASE_URL
+        sync: false
+      - key: CLIENT_ORIGIN
+        sync: false
+      - key: STUDIO_ALERT_EMAILS
+        sync: false
+      - key: STUDIO_EMAIL
+        sync: false
+      - key: STUDIO_PASSWORD
+        sync: false
