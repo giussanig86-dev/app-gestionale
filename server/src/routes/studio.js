@@ -21,6 +21,7 @@ const retryQueue = require('../services/retryQueue');
 const settings = require('../services/settings');
 const cashRegisters = require('../services/cashRegisters');
 const { reconcile } = require('../services/reconciliation');
+const openapiStore = require('../services/openapiStore');
 const { env } = require('../config/env');
 
 const r = express.Router();
@@ -30,7 +31,7 @@ r.use(requireAuth, requireRole('studio'));
 r.get('/tenants', asyncHandler(async (_req, res) => res.json(await consoleStatus.overview())));
 
 r.post('/tenants', validate(S.tenant), asyncHandler(async (req, res) => {
-  const t = await Tenant.create({ ...req.body, onboarding: { stato: 'bozza', steps: {} } });
+  const t = await Tenant.create({ ...req.body, fornitore: req.body.fornitore || env.FORNITORE_DEFAULT, onboarding: { stato: 'bozza', steps: {} } });
   await audit(req, 'tenant.create', { tenantId: t._id, entita: 'tenant', entitaId: t._id });
   res.status(201).json(t);
 }));
@@ -58,6 +59,10 @@ r.patch('/tenants/:id', validate(S.tenant.innerType().partial()), asyncHandler(a
       throw new AppError('Binario art. 24 non ancora abilitato in produzione (accreditamento da aprile 2027)', 409);
     }
   }
+  if (req.body.fornitore === 'openapi' && t.fornitore !== 'openapi' && t.onboarding?.stato === 'completato') {
+    // cliente già operativo su A-Cube: il passaggio richiede lo store Openapi pronto
+    if (!t.onboarding?.steps?.storeOnline?.done) throw new AppError('Prima di passare a Openapi completa configurazione e store Openapi (step openapiConfig e storeOnline)', 409);
+  }
   Object.assign(t, req.body);
   onboarding.refreshState(t);
   await t.save();
@@ -83,11 +88,16 @@ r.post('/tenants/:id/users', validate(S.user), asyncHandler(async (req, res) => 
 r.post('/tenants/:id/cash-registers', asyncHandler(async (req, res) => {
   const cr = await cashRegisters.createForDriver({ tenantId: req.params.id, userId: req.body?.userId, nome: req.body?.nome });
   await audit(req, 'cash-register.create', { tenantId: req.params.id, entita: 'cash-register', entitaId: cr._id });
-  res.status(201).json({ _id: cr._id, nome: cr.nome, pemSerial: cr.pemSerial, acubeUuid: cr.acubeUuid });
+  res.status(201).json({
+    _id: cr._id, nome: cr.nome, fornitore: cr.fornitore, pemSerial: cr.pemSerial, acubeUuid: cr.acubeUuid,
+    openapiCrId: cr.openapiCrId, openapiCashierId: cr.openapiCashierId,
+  });
 }));
 
 r.post('/tenants/:id/close-journal', asyncHandler(async (req, res) => {
-  res.json(await cashRegisters.closeJournal(req.params.id) || { ok: true });
+  const out = await cashRegisters.closeJournal(req.params.id);
+  await audit(req, 'cassa.chiusura', { tenantId: req.params.id, entita: 'tenant', entitaId: req.params.id });
+  res.json(out || { ok: true });
 }));
 
 r.get('/tenants/:id/reconciliation', asyncHandler(async (req, res) => {
@@ -96,6 +106,43 @@ r.get('/tenants/:id/reconciliation', asyncHandler(async (req, res) => {
   const { da, a } = req.query;
   if (!da || !a) throw new AppError('Indicare da e a (YYYY-MM-DD)', 400);
   res.json(await reconcile({ tenant: t, da, a }));
+}));
+
+// ── Openapi: store, rinnovo, wallet ──
+async function openapiTenant(id) {
+  const t = await Tenant.findById(id);
+  if (!t) throw new AppError('Cliente non trovato', 404);
+  if (t.fornitore !== 'openapi') throw new AppError('Il cliente non usa Openapi', 409);
+  return t;
+}
+r.post('/tenants/:id/openapi/sync', asyncHandler(async (req, res) => {
+  const t = await openapiTenant(req.params.id);
+  await openapiStore.syncTenant(t);
+  res.json(t.openapi);
+}));
+r.post('/tenants/:id/openapi/renew', validate(S.openapiRenew), asyncHandler(async (req, res) => {
+  const t = await openapiTenant(req.params.id);
+  await openapiStore.renewStore(t, req.body);
+  await audit(req, 'openapi.store.renew', { tenantId: t._id, entita: 'tenant', entitaId: t._id, dettagli: req.body });
+  res.json(t.openapi);
+}));
+r.post('/tenants/:id/openapi/supplier-invoice', asyncHandler(async (req, res) => {
+  const t = await openapiTenant(req.params.id);
+  await openapiStore.enableSupplierInvoice(t);
+  await audit(req, 'openapi.supplier-invoice.enable', { tenantId: t._id, entita: 'tenant', entitaId: t._id });
+  res.json(t.openapi);
+}));
+r.post('/tenants/:id/openapi/offline', validate(S.openapiOffline), asyncHandler(async (req, res) => {
+  const t = await openapiTenant(req.params.id);
+  const out = await openapiStore.storeCommunication(t, 'offline-communication', req.body);
+  await audit(req, 'openapi.store.offline', { tenantId: t._id, entita: 'tenant', entitaId: t._id, dettagli: req.body });
+  res.json(out);
+}));
+r.post('/tenants/:id/openapi/inactivity', validate(S.openapiInactivity), asyncHandler(async (req, res) => {
+  const t = await openapiTenant(req.params.id);
+  const out = await openapiStore.storeCommunication(t, 'inactivity-communication', req.body);
+  await audit(req, 'openapi.store.inactivity', { tenantId: t._id, entita: 'tenant', entitaId: t._id, dettagli: req.body });
+  res.json(out);
 }));
 
 // ── Incaricato AdE ──

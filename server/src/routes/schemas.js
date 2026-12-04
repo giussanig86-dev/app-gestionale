@@ -26,6 +26,7 @@ const tenant = z.object({
   pec: z.string().email().optional(),
   telefono: z.string().optional(),
   iban: z.string().optional(),
+  fornitore: z.enum(['acube', 'openapi']).optional(),
   corrispettiviMode: z.enum(['web', 'art24']).default('web'),
   documentoPrivati: z.enum(['scontrino', 'fattura']).default('scontrino'),
   serieFatture: z.string().max(10).optional(),
@@ -121,4 +122,17 @@ const credentials = z.object({
   username: z.string().optional(),
 });
 
-module.exports = { objectId, address, tenant, customer, ride, vehicle, expense, user, taxRule, appointee, credentials };
+// Openapi: azioni sullo store dalla console
+const dt = z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/, 'formato AAAA-MM-GGTHH:MM:SS');
+const openapiRenew = z.object({ years: z.coerce.number().int().min(1).max(10).default(1) });
+const openapiOffline = z.object({
+  outage_started_at: dt,
+  reason: z.enum(['pem-software-problems', 'pem-hardware-problems']),
+  notes: z.string().max(1000).optional(),
+});
+const openapiInactivity = z.object({ start_at: dt, end_at: dt });
+
+module.exports = {
+  objectId, address, tenant, customer, ride, vehicle, expense, user, taxRule, appointee, credentials,
+  openapiRenew, openapiOffline, openapiInactivity,
+};

@@ -28,6 +28,11 @@ function classify(err, { event } = {}) {
   if (!status && (NETWORK.test(text) || NETWORK.test(err?.cause?.code || ''))) return 'rete';
   if (!status || status >= 500 || status === 429 || status === 408) return status ? 'rete' : (text ? 'sconosciuto' : 'rete');
   if (status === 400 || status === 422 || status === 409) return 'validazione';
+  if (err?.name === 'OpenapiError') {
+    // 403: store/cassa/cassiere non della configurazione; 401: token Openapi non valido → serve intervento
+    if (status === 401 || status === 403) return 'validazione';
+    if (status === 402) return 'sconosciuto'; // credito wallet insufficiente: si ritenta dopo la ricarica
+  }
   if (status === 401 || status === 403) return 'rete'; // token A-Cube: il client lo rinnova, poi si ritenta
   return 'sconosciuto';
 }

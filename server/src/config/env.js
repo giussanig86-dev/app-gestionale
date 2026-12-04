@@ -13,8 +13,14 @@ const ACUBE_URLS = {
   },
 };
 
+const OPENAPI_URLS = {
+  sandbox: 'https://test.invoice.openapi.com',
+  production: 'https://invoice.openapi.com',
+};
+
 const e = process.env;
 const ACUBE_ENV = e.ACUBE_ENV === 'production' ? 'production' : 'sandbox';
+const OPENAPI_ENV = e.OPENAPI_ENV === 'production' ? 'production' : 'sandbox';
 
 const env = {
   NODE_ENV: e.NODE_ENV || 'development',
@@ -31,6 +37,13 @@ const env = {
   ACUBE_EMAIL: e.ACUBE_EMAIL || '',
   ACUBE_PASSWORD: e.ACUBE_PASSWORD || '',
   ACUBE_WEBHOOK_TOKEN: e.ACUBE_WEBHOOK_TOKEN || '',
+  // Openapi (Invoice API: fatture SdI + E-Receipts). Token statico generato dalla console Openapi.
+  OPENAPI_ENV,
+  OPENAPI_URL: e.OPENAPI_URL || OPENAPI_URLS[OPENAPI_ENV],
+  OPENAPI_TOKEN: e.OPENAPI_TOKEN || '',
+  OPENAPI_WEBHOOK_TOKEN: e.OPENAPI_WEBHOOK_TOKEN || '',
+  // Fornitore fiscale di default per i nuovi clienti: acube | openapi
+  FORNITORE_DEFAULT: e.FORNITORE_DEFAULT === 'openapi' ? 'openapi' : 'acube',
   STUDIO_ALERT_EMAILS: (e.STUDIO_ALERT_EMAILS || '').split(',').map((s) => s.trim()).filter(Boolean),
   SMTP: {
     host: e.SMTP_HOST || '',
@@ -42,11 +55,19 @@ const env = {
   DISABLE_JOBS: e.DISABLE_JOBS === 'true',
 };
 
+/**
+ * In produzione servono le credenziali del fornitore effettivamente usato:
+ * A-Cube se ACUBE_EMAIL è impostata, Openapi se OPENAPI_TOKEN è impostato (almeno uno dei due).
+ */
 function assertProductionReady() {
-  const missing = ['JWT_SECRET', 'ENCRYPTION_KEY', 'ACUBE_EMAIL', 'ACUBE_PASSWORD', 'ACUBE_WEBHOOK_TOKEN']
-    .filter((k) => !env[k]);
+  const required = ['JWT_SECRET', 'ENCRYPTION_KEY'];
+  const acube = Boolean(env.ACUBE_EMAIL);
+  const openapi = Boolean(env.OPENAPI_TOKEN);
+  if (acube || !openapi) required.push('ACUBE_EMAIL', 'ACUBE_PASSWORD', 'ACUBE_WEBHOOK_TOKEN');
+  if (openapi) required.push('OPENAPI_WEBHOOK_TOKEN');
+  const missing = required.filter((k) => !env[k]);
   if (missing.length) throw new Error(`Variabili d'ambiente mancanti: ${missing.join(', ')}`);
   if (!/^[0-9a-f]{64}$/i.test(env.ENCRYPTION_KEY)) throw new Error('ENCRYPTION_KEY deve essere di 64 caratteri esadecimali');
 }
 
-module.exports = { env, assertProductionReady, ACUBE_URLS };
+module.exports = { env, assertProductionReady, ACUBE_URLS, OPENAPI_URLS };

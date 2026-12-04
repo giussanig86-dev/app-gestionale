@@ -1,4 +1,8 @@
-/** Casse MF1 (binario B): una per autista/dispositivo, certificato mTLS cifrato a riposo. */
+/**
+ * Casse degli autisti.
+ *  - A-Cube binario B: cassa MF1 per autista/dispositivo, certificato mTLS cifrato a riposo;
+ *  - Openapi: registratore di cassa nello store del cliente + cassiere (nessun segreto da custodire).
+ */
 const crypto = require('crypto');
 const CashRegister = require('../models/CashRegister');
 const Tenant = require('../models/Tenant');
@@ -22,6 +26,9 @@ async function merchantCredentials(tenantId) {
 
 /** Crea cassiere + cassa per un autista e salva il certificato cifrato. */
 async function createForDriver({ tenantId, userId, nome }) {
+  const t = await Tenant.findById(tenantId);
+  if (!t) throw new AppError('Cliente non trovato', 404);
+  if (t.fornitore === 'openapi') return require('./openapiStore').createCashRegisterForDriver({ tenant: t, userId, nome });
   const { tenant, email, password } = await merchantCredentials(tenantId);
   if (!tenant.acube.pemSerial) throw new AppError('PEM non ancora creato', 409);
   const user = await User.findOne({ _id: userId, tenantId });
@@ -58,12 +65,12 @@ async function resolveForReceipt(ctx) {
   const tenantId = ctx.tenant._id;
   let cr;
   const sel = '+certificatePemEnc +privateKeyEnc +cashierPasswordEnc';
-  if (ctx.document?.acube?.cashRegisterId) cr = await CashRegister.findOne({ _id: ctx.document.acube.cashRegisterId, tenantId, attiva: true }).select(sel);
+  if (ctx.document?.acube?.cashRegisterId) cr = await CashRegister.findOne({ _id: ctx.document.acube.cashRegisterId, tenantId, attiva: true, fornitore: { $ne: 'openapi' } }).select(sel);
   if (!cr && ctx.driverId) {
     const u = await User.findById(ctx.driverId).lean();
-    if (u?.cashRegisterId) cr = await CashRegister.findOne({ _id: u.cashRegisterId, tenantId, attiva: true }).select(sel);
+    if (u?.cashRegisterId) cr = await CashRegister.findOne({ _id: u.cashRegisterId, tenantId, attiva: true, fornitore: { $ne: 'openapi' } }).select(sel);
   }
-  if (!cr) cr = await CashRegister.findOne({ tenantId, attiva: true }).select(sel);
+  if (!cr) cr = await CashRegister.findOne({ tenantId, attiva: true, fornitore: { $ne: 'openapi' } }).select(sel);
   if (!cr) throw new AppError('Nessuna cassa MF1 attiva per il cliente', 409);
   const api = acube().mf1Fiscal({
     email: cr.cashierEmail,
@@ -75,9 +82,34 @@ async function resolveForReceipt(ctx) {
   return { api, cashRegister: cr };
 }
 
+/**
+ * Openapi: store, registratore di cassa e cassiere per lo scontrino. Si usa la cassa del documento
+ * (se già emesso), poi quella dell'autista; senza cassa dedicata Openapi usa quella predefinita dello store.
+ */
+async function resolveOpenapiTarget(ctx) {
+  const tenantId = ctx.tenant._id;
+  let cr;
+  if (ctx.document?.acube?.cashRegisterId) cr = await CashRegister.findOne({ _id: ctx.document.acube.cashRegisterId, tenantId, fornitore: 'openapi', attiva: true });
+  if (!cr && ctx.driverId) {
+    const u = await User.findById(ctx.driverId).lean();
+    if (u?.cashRegisterId) cr = await CashRegister.findOne({ _id: u.cashRegisterId, tenantId, fornitore: 'openapi', attiva: true });
+  }
+  const storeId = cr?.openapiStoreId || ctx.tenant.openapi?.storeId;
+  if (!storeId) throw new AppError('Store Openapi non configurato per il cliente', 409);
+  return {
+    storeId,
+    crId: cr?.openapiCrId,
+    cashierId: cr?.openapiCashierId,
+    cashRegister: cr || undefined,
+    pemSerial: ctx.tenant.openapi?.pemSerial,
+  };
+}
+
 async function closeJournal(tenantId) {
+  const t = await Tenant.findById(tenantId);
+  if (t?.fornitore === 'openapi') return require('./openapiStore').closeStore(t);
   const { tenant, email, password } = await merchantCredentials(tenantId);
   return acube().mf1({ email, password }).closeJournal(tenant.acube.pemSerial, { tenantId, operation: 'mf1.pem.close' });
 }
 
-module.exports = { createForDriver, resolveForReceipt, merchantCredentials, closeJournal, randomPassword };
+module.exports = { createForDriver, resolveForReceipt, resolveOpenapiTarget, merchantCredentials, closeJournal, randomPassword };

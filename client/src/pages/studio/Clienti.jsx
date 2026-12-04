@@ -4,7 +4,7 @@ import { api } from '../../api';
 import { Badge, Field, Message, PageTitle, Semaforo, Table, clean, useAction, useApi, useForm } from '../../ui';
 
 const EMPTY = {
-  formaGiuridica: 'ditta_individuale', regimeFiscale: 'forfettario', tipoAttivita: 'ncc', corrispettiviMode: 'web',
+  formaGiuridica: 'ditta_individuale', regimeFiscale: 'forfettario', tipoAttivita: 'ncc', fornitore: 'openapi', corrispettiviMode: 'web',
   documentoPrivati: 'scontrino', sede: { nazione: 'IT' }, codiciAteco: '',
 };
 
@@ -15,7 +15,7 @@ export function TenantForm({ initial = EMPTY, onSubmit, submitLabel = 'Salva' })
   async function submit(e) {
     e.preventDefault();
     const body = clean({ ...v, codiciAteco: String(v.codiciAteco || '').split(',').map((s) => s.trim()).filter(Boolean) });
-    for (const k of ['_id', 'id', 'onboarding', 'acube', 'createdAt', 'updatedAt', '__v', 'attivo', 'ragioneSociale']) delete body[k];
+    for (const k of ['_id', 'id', 'onboarding', 'acube', 'openapi', 'createdAt', 'updatedAt', '__v', 'attivo', 'ragioneSociale']) delete body[k];
     await run(() => onSubmit(body), 'Salvato');
   }
   return (
@@ -42,6 +42,8 @@ export function TenantForm({ initial = EMPTY, onSubmit, submitLabel = 'Salva' })
       <Field label="Telefono"><input className="input" {...f.bind('telefono')} /></Field>
       <Field label="IBAN"><input className="input" {...f.bind('iban')} /></Field>
       <Field label="Codici ATECO (separati da virgola)" className="md:col-span-2"><input className="input" {...f.bind('codiciAteco')} placeholder="49.32.20" /></Field>
+      <Field label="Fornitore fiscale"><select className="input" {...f.bind('fornitore')}><option value="openapi">Openapi</option><option value="acube">A-Cube</option></select></Field>
+      {v.fornitore === 'acube' && <Field label="Corrispettivi A-Cube"><select className="input" {...f.bind('corrispettiviMode')}><option value="web">Binario A · web AdE</option><option value="art24">Binario B · art. 24</option></select></Field>}
       <Field label="Documento verso privati"><select className="input" {...f.bind('documentoPrivati')}><option value="scontrino">Scontrino</option><option value="fattura">Fattura</option></select></Field>
       <Field label="Serie fatture"><input className="input" {...f.bind('serieFatture')} placeholder="FE" /></Field>
       <div className="md:col-span-4"><Message msg={msg} /><button className="btn-primary" disabled={busy} type="submit">{submitLabel}</button></div>
@@ -72,7 +74,9 @@ export default function Clienti() {
           { label: 'Cliente', render: (t) => <Link className="font-medium underline" to={`/studio/clienti/${t._id}`}>{t.ragioneSociale}</Link> },
           { label: 'P.IVA', key: 'partitaIva' },
           { label: 'Tipo', render: (t) => `${t.tipoAttivita.toUpperCase()} · ${t.regimeFiscale}` },
-          { label: 'Corrispettivi', render: (t) => <Badge value={t.corrispettiviMode} label={t.corrispettiviMode === 'web' ? 'web AdE' : 'art. 24'} /> },
+          { label: 'Fornitore', render: (t) => (t.fornitore === 'openapi'
+            ? <Badge value="openapi" label="Openapi" />
+            : <Badge value={t.corrispettiviMode} label={`A-Cube · ${t.corrispettiviMode === 'web' ? 'web AdE' : 'art. 24'}`} />) },
           { label: 'Onboarding', render: (t) => <Badge value={t.onboarding} /> },
           { label: 'Segnalazioni', render: (t) => <ul className="text-xs text-slate-600">{t.segnali.map((s) => <li key={s.codice}>{s.testo}</li>)}</ul> },
         ]}

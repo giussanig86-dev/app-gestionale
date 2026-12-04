@@ -3,6 +3,8 @@
  *
  * Binario A: anagrafica → brc → nominaIncaricato (manuale sul portale AdE) → assignIncaricato → numerazione → testInvio
  * Binario B: + merchant → ateco → pem → pemAttivato → pemConfigurato (+ casse degli autisti)
+ * Openapi:   anagrafica → openapiConfig → numerazione → codiceDestinatario (manuale, PIC7CPS)
+ *            → storeOnline (PEM pronto, 60-120 s) → testInvio (+ casse degli autisti)
  */
 const Tenant = require('../models/Tenant');
 const AppError = require('../utils/AppError');
@@ -14,6 +16,7 @@ const appointee = require('./appointee');
 const { randomPassword } = require('./cashRegisters');
 
 const acube = () => require('../acube');
+const openapi = () => require('../openapi');
 
 const WEBHOOK_EVENTS = [
   'customer-invoice', 'customer-notification', 'supplier-invoice',
@@ -24,8 +27,13 @@ const WEBHOOK_EVENTS = [
 
 const STEPS_WEB = ['anagrafica', 'brc', 'nominaIncaricato', 'assignIncaricato', 'numerazione', 'testInvio'];
 const STEPS_ART24 = ['anagrafica', 'brc', 'numerazione', 'testInvio', 'merchant', 'ateco', 'pem', 'pemAttivato', 'pemConfigurato'];
+const STEPS_OPENAPI = ['anagrafica', 'openapiConfig', 'numerazione', 'codiceDestinatario', 'storeOnline', 'testInvio'];
+
+/** Codice destinatario Openapi da registrare sul portale AdE per ricevere le fatture passive. */
+const OPENAPI_CODICE_DESTINATARIO = 'PIC7CPS';
 
 function requiredSteps(tenant) {
+  if (tenant.fornitore === 'openapi') return STEPS_OPENAPI;
   return tenant.corrispettiviMode === 'art24' ? STEPS_ART24 : STEPS_WEB;
 }
 
@@ -120,8 +128,9 @@ const steps = {
     mark(tenant, 'numerazione', `Serie ${tenant.serieFatture}`);
   },
 
-  /** Test: validazione di una fattura di prova (non inviata) e verifica della BRC. */
+  /** Test: validazione di una fattura di prova (non inviata) e verifica della BRC/configurazione. */
   async testInvio(tenant) {
+    if (tenant.fornitore === 'openapi') return openapiTestInvio(tenant);
     const api = acube().general();
     await api.getBrc(tenant.partitaIva, { tenantId: tenant._id, operation: 'test.brc' });
     const lines = [{ descrizione: 'Fattura di prova (non inviata)', quantita: 1, lordo: 10, imponibile: 10, imposta: 0, aliquota: 0, natura: 'N2.2', riferimentoNormativo: 'Prova' }];
@@ -132,6 +141,60 @@ const steps = {
     });
     await api.validateInvoice(payload, { tenantId: tenant._id, operation: 'test.invoice.validate' });
     mark(tenant, 'testInvio', `Validazione OK in ${env.ACUBE_ENV}`);
+  },
+
+  // ── Openapi ──────────────────────────────────────────────────────────
+  /** Configurazione IT con fatture attive/passive, E-Receipts, sede, uno store e i callback. */
+  async openapiConfig(tenant) {
+    requireOpenapi(tenant);
+    const api = openapi().api();
+    const ctx = { tenantId: tenant._id, operation: 'openapi.configuration.create' };
+    const { buildConfiguration, applyConfiguration } = require('./openapiStore');
+    const body = buildConfiguration(tenant);
+    let cfg;
+    try {
+      cfg = await api.getConfiguration(tenant.partitaIva, { ...ctx, operation: 'openapi.configuration.get' });
+    } catch (e) {
+      if (e.status !== 404 && e.code !== 111) throw e;
+    }
+    if (!cfg) {
+      cfg = await api.createConfiguration(body, ctx);
+    } else {
+      // già esistente (es. step ripetuto): si allineano servizi, sede, callback; lo store si aggiunge se manca
+      const patch = {
+        customer_invoice: true, supplier_invoice: true, e_receipts: true,
+        merchant_address: body.merchant_address, api_configurations: body.api_configurations,
+        ...(cfg.stores?.length ? {} : { stores: body.stores }),
+      };
+      cfg = await api.patchConfiguration(tenant.partitaIva, patch, { ...ctx, operation: 'openapi.configuration.patch' });
+    }
+    applyConfiguration(tenant, cfg || {});
+    tenant.set('openapi.configuredAt', new Date());
+    mark(tenant, 'openapiConfig', tenant.openapi?.storeId ? `Store ${tenant.openapi.storeId}` : undefined);
+  },
+
+  /**
+   * Conferma manuale: sul portale Fatture e Corrispettivi il cliente (o lo studio con delega)
+   * ha registrato il codice destinatario PIC7CPS per ricevere le fatture passive tramite Openapi.
+   */
+  async codiceDestinatario(tenant, { data, note } = {}) {
+    requireOpenapi(tenant);
+    tenant.onboarding.steps.codiceDestinatario = { done: true, at: data ? new Date(data) : new Date(), note: note || `Registrato ${OPENAPI_CODICE_DESTINATARIO}` };
+    tenant.markModified('onboarding.steps');
+  },
+
+  /** Lo store diventa utilizzabile quando ha il pem_serial ed è ONLINE (60-120 secondi). */
+  async storeOnline(tenant) {
+    requireOpenapi(tenant);
+    if (!tenant.onboarding.steps?.openapiConfig?.done) throw new AppError('Prima crea la configurazione Openapi', 409);
+    const { syncTenant } = require('./openapiStore');
+    await syncTenant(tenant, { alerts: false });
+    const o = tenant.openapi || {};
+    if (!o.pemSerial || o.storeStatus !== 'ONLINE') {
+      throw new AppError(`Store Openapi non ancora pronto (stato ${o.storeStatus || 'sconosciuto'}${o.pemSerial ? '' : ', PEM non assegnato'}): riprovare tra 1-2 minuti`, 409);
+    }
+    if (!o.lastCloseAt) tenant.set('openapi.lastCloseAt', new Date()); // riferimento per il controllo delle 24 ore
+    mark(tenant, 'storeOnline', `PEM ${o.pemSerial}`);
   },
 
   // ── Binario B (art. 24) ──────────────────────────────────────────────
@@ -195,6 +258,27 @@ const steps = {
   },
 };
 
+function requireOpenapi(tenant) {
+  if (tenant.fornitore !== 'openapi') throw new AppError('Step riservato ai clienti con fornitore Openapi', 409);
+}
+
+async function openapiTestInvio(tenant) {
+  const api = openapi().api();
+  const { toFatturaXml } = require('../fiscal/fatturaXml');
+  const cfg = await api.getConfiguration(tenant.partitaIva, { tenantId: tenant._id, operation: 'test.openapi.configuration' });
+  const mancanti = ['customer_invoice', 'e_receipts'].filter((k) => cfg?.[k] === false);
+  if (mancanti.length) throw new AppError(`Servizi Openapi non attivi: ${mancanti.join(', ')}`, 409);
+  const lines = [{ descrizione: 'Fattura di prova (non inviata)', quantita: 1, lordo: 10, imponibile: 10, imposta: 0, aliquota: 0, natura: 'N2.2', riferimentoNormativo: 'Prova' }];
+  const json = buildInvoice({
+    tenant,
+    customer: { denominazione: 'Cliente di prova', codiceFiscale: 'RSSMRA80A01F205X', sede: tenant.sede, nazione: 'IT' },
+    lines, numero: 'TEST-1', data: isoDateRome(), metodoPagamento: 'bonifico',
+  });
+  const r = await api.validateInvoice(toFatturaXml(json), { tenantId: tenant._id, operation: 'test.openapi.invoice.validate' });
+  if (r && r.success === false) throw new AppError(`Fattura di prova non valida: ${r.message || 'errore di validazione'}`, 422);
+  mark(tenant, 'testInvio', `Validazione XML OK su Openapi ${env.OPENAPI_ENV}`);
+}
+
 function pemConfiguration(tenant) {
   return {
     receipt_format: 'narrow',
@@ -218,4 +302,6 @@ async function runStep(tenantId, step, params = {}) {
   return { tenant, progress };
 }
 
-module.exports = { runStep, requiredSteps, refreshState, webhookConfigs, WEBHOOK_EVENTS, STEPS_WEB, STEPS_ART24 };
+module.exports = {
+  runStep, requiredSteps, refreshState, webhookConfigs, WEBHOOK_EVENTS, STEPS_WEB, STEPS_ART24, STEPS_OPENAPI, OPENAPI_CODICE_DESTINATARIO,
+};

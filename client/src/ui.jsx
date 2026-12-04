@@ -50,6 +50,8 @@ export function PageTitle({ children, actions }) {
 
 const BADGE = {
   verde: 'bg-green-100 text-green-800', giallo: 'bg-amber-100 text-amber-800', rosso: 'bg-red-100 text-red-800',
+  ONLINE: 'bg-green-100 text-green-800', OPEN: 'bg-green-100 text-green-800', OFFLINE: 'bg-red-100 text-red-800', ERROR: 'bg-red-100 text-red-800',
+  DISCARDED: 'bg-red-100 text-red-800', PENDING: 'bg-amber-100 text-amber-800', openapi: 'bg-indigo-100 text-indigo-800',
   inviato: 'bg-green-100 text-green-800', consegnato: 'bg-green-100 text-green-800', accettato: 'bg-green-100 text-green-800',
   in_invio: 'bg-blue-100 text-blue-800', da_inviare: 'bg-slate-100 text-slate-700', non_consegnato: 'bg-amber-100 text-amber-800',
   errore: 'bg-red-100 text-red-800', scartato: 'bg-red-100 text-red-800', rifiutato: 'bg-red-100 text-red-800',

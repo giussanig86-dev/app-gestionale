@@ -1,5 +1,5 @@
 /**
- * Trasporto HTTP verso A-Cube.
+ * Trasporto HTTP verso A-Cube (e Openapi, con errorClass dedicata).
  *  - Bearer con refresh automatico su 401 (un solo tentativo);
  *  - mTLS opzionale tramite un dispatcher undici (casse MF1);
  *  - ogni chiamata passa da `onCall` (log invii, §5) con i segreti rimossi.
@@ -19,10 +19,12 @@ function buildQuery(query) {
   return s ? `?${s}` : '';
 }
 
-function createHttp({ baseUrl, tokenProvider, dispatcher, onCall, fetchImpl = fetch, defaultHeaders = {} }) {
+function createHttp({ baseUrl, tokenProvider, dispatcher, onCall, fetchImpl = fetch, defaultHeaders = {}, errorClass, retryOn401 = true }) {
   async function request(method, path, { body, query, headers = {}, raw = false, logBody = true, context = {} } = {}) {
     const url = `${baseUrl}${path}${buildQuery(query)}`;
     const isBinary = Buffer.isBuffer(body);
+    // corpo già serializzato (es. XML FatturaPA verso Openapi): Content-Type dagli header
+    const isText = typeof body === 'string';
     const started = Date.now();
     let attempt = 0;
     let res;
@@ -34,15 +36,15 @@ function createHttp({ baseUrl, tokenProvider, dispatcher, onCall, fetchImpl = fe
         method,
         headers: {
           Accept: 'application/json',
-          ...(body !== undefined && !isBinary ? { 'Content-Type': 'application/json' } : {}),
+          ...(body !== undefined && !isBinary && !isText ? { 'Content-Type': 'application/json' } : {}),
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
           ...defaultHeaders,
           ...headers,
         },
-        body: body === undefined ? undefined : isBinary ? body : JSON.stringify(body),
+        body: body === undefined ? undefined : isBinary || isText ? body : JSON.stringify(body),
         ...(dispatcher ? { dispatcher } : {}),
       });
-      if (res.status === 401 && tokenProvider && attempt === 0) { attempt += 1; continue; }
+      if (res.status === 401 && tokenProvider && retryOn401 && attempt === 0) { attempt += 1; continue; }
       break;
     }
 
@@ -56,7 +58,7 @@ function createHttp({ baseUrl, tokenProvider, dispatcher, onCall, fetchImpl = fe
     try { parsed = text ? JSON.parse(text) : null; } catch { parsed = text; }
     await log({ status: res.status, response: parsed });
 
-    if (!res.ok) throw new AcubeError({ status: res.status, method, path, body: parsed });
+    if (!res.ok) throw new (errorClass || AcubeError)({ status: res.status, method, path, body: parsed });
     return parsed;
 
     async function log({ status, response }) {
@@ -73,7 +75,7 @@ function createHttp({ baseUrl, tokenProvider, dispatcher, onCall, fetchImpl = fe
           durationMs: Date.now() - started,
         });
       } catch (e) {
-        console.error('Log invio A-Cube fallito:', e.message);
+        console.error('Log invio fiscale fallito:', e.message);
       }
     }
   }

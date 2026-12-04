@@ -1,5 +1,5 @@
 /**
- * Webhook A-Cube. Registrati in onboarding (api_configurations della BRC), un URL per evento:
+ * Webhook A-Cube (e, in fondo, callback Openapi). Registrati in onboarding (api_configurations della BRC), un URL per evento:
  *   POST /api/webhooks/acube/:event   con header "Authorization: Bearer <ACUBE_WEBHOOK_TOKEN>"
  *
  * Le OpenAPI non descrivono i payload dei webhook: il parsing è tollerante e il payload grezzo
@@ -202,4 +202,92 @@ async function onSupplierInvoice(inv) {
   return { tenantId: tenant._id, passiveInvoiceId: doc._id };
 }
 
-module.exports = { handle, parse, onSupplierInvoice };
+// ── Openapi ─────────────────────────────────────────────────────────────
+// Callback configurati in onboarding (api_configurations): POST JSON { data: InvoiceResponse }
+// su /api/webhooks/openapi/:event con "Authorization: Bearer <OPENAPI_WEBHOOK_TOKEN>".
+
+/** Estrae la fattura dal callback Openapi (funzione pura, tollerante su busta e stringhe JSON). */
+function parseOpenapi(event, p = {}) {
+  let inv = p && typeof p === 'object' && 'data' in p ? p.data : p;
+  if (typeof inv === 'string') { try { inv = JSON.parse(inv); } catch { inv = {}; } }
+  inv = inv || {};
+  if (event === 'customer-invoice') return { kind: 'openapi-invoice', invoice: inv, id: inv.id };
+  if (event === 'supplier-invoice') return { kind: 'openapi-supplier', invoice: inv, id: inv.id };
+  return { kind: 'unknown' };
+}
+
+/** Riepilogo IVA di una fattura passiva Openapi a partire dalle righe. Funzione pura. */
+function openapiRiepilogo(inv = {}) {
+  const map = new Map();
+  for (const l of inv.invoice_lines || []) {
+    const aliquota = Number(l.tax_rate || 0);
+    const natura = l.nature || undefined;
+    const key = `${aliquota}|${natura || ''}`;
+    const imponibile = Number(l.total_net_amount ?? (Number(l.unit_price || 0) * Number(l.quantity || 1)));
+    const r = map.get(key) || { aliquota, natura, imponibile: 0, imposta: 0 };
+    r.imponibile += imponibile;
+    r.imposta += (imponibile * aliquota) / 100;
+    map.set(key, r);
+  }
+  return [...map.values()].map((r) => ({ ...r, imponibile: Math.round(r.imponibile * 100) / 100, imposta: Math.round(r.imposta * 100) / 100 }));
+}
+
+async function handleOpenapi(event, payload) {
+  const info = parseOpenapi(event, payload);
+  let r;
+  try {
+    if (info.kind === 'openapi-invoice') r = await onOpenapiInvoice(info.invoice);
+    else if (info.kind === 'openapi-supplier') r = await onOpenapiSupplierInvoice(info.invoice);
+    return { ok: true, kind: info.kind, tenantId: r?.tenantId, documentId: r?.documentId };
+  } finally {
+    await FiscalLog.create({
+      tenantId: r?.tenantId, documentId: r?.documentId, channel: 'webhook', operation: `webhook.openapi.${event}`, method: 'POST',
+      path: `/webhooks/openapi/${event}`, status: 200, ok: true, request: truncate(redact(payload)),
+    }).catch(() => {});
+  }
+}
+
+async function onOpenapiInvoice(inv) {
+  if (!inv?.id) return null;
+  const doc = await FiscalDocument.findOne({ 'acube.uuid': inv.id, fornitore: 'openapi' });
+  if (!doc) return null;
+  const prima = doc.stato;
+  require('./emission').applyOpenapiInvoice(doc, inv);
+  if (inv.details?.sdi_message && inv.details.sdi_status && !['BOOKED', 'SENT'].includes(inv.details.sdi_status)) {
+    doc.notificheSdi.push({ tipo: inv.details.sdi_status, data: inv.details.sdi_update_date ? new Date(inv.details.sdi_update_date) : new Date(), descrizione: String(inv.details.sdi_message).slice(0, 2000) });
+  }
+  await doc.save();
+  if (doc.stato === 'scartato' && prima !== 'scartato') await alertInvoice(doc, inv.details?.sdi_status || inv.state);
+  return { tenantId: doc.tenantId, documentId: doc._id };
+}
+
+/** Fattura passiva ricevuta su PIC7CPS: il destinatario è il cliente con fiscal_id = partita IVA. */
+async function onOpenapiSupplierInvoice(inv) {
+  if (!inv?.id) return null;
+  const vat = pick(inv.fiscal_id, inv.recipient?.vat_id);
+  const tenant = vat && await Tenant.findOne({ partitaIva: String(vat).replace(/^IT/i, '') });
+  if (!tenant) return null;
+  const riepilogo = openapiRiepilogo(inv);
+  const totale = inv.total_amount_including_tax ?? inv.total_payable_amount ?? riepilogo.reduce((s, r) => s + r.imponibile + r.imposta, 0);
+  const doc = await PassiveInvoice.findOneAndUpdate(
+    { acubeUuid: `openapi:${inv.id}` },
+    {
+      tenantId: tenant._id,
+      fornitore: {
+        denominazione: inv.sender?.name,
+        partitaIva: inv.sender?.vat_id ? String(inv.sender.vat_id).replace(/^IT/i, '') : undefined,
+        codiceFiscale: inv.sender?.tax_code,
+      },
+      tipoDocumento: inv.type,
+      numero: String(inv.document_number ?? ''),
+      data: inv.issue_date ? new Date(inv.issue_date) : undefined,
+      totale: Math.round(Number(totale) * 100) / 100,
+      riepilogo,
+      payload: inv,
+    },
+    { upsert: true, new: true },
+  );
+  return { tenantId: tenant._id, passiveInvoiceId: doc._id };
+}
+
+module.exports = { handle, parse, onSupplierInvoice, handleOpenapi, parseOpenapi, openapiRiepilogo };

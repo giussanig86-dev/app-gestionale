@@ -22,7 +22,10 @@ const tenantSchema = new mongoose.Schema({
   telefono: { type: String, trim: true },
   iban: { type: String, trim: true },
 
-  // Corrispettivi: binario A (web AdE) o B (art. 24). Il cambio binario è solo questo flag.
+  // Fornitore fiscale (fatture SdI e scontrini): A-Cube oppure Openapi, scelto per cliente.
+  fornitore: { type: String, enum: ['acube', 'openapi'], default: 'acube' },
+  // Corrispettivi A-Cube: binario A (web AdE) o B (art. 24). Il cambio binario è solo questo flag.
+  // Con fornitore "openapi" non si usa: gli scontrini passano dal PEM Openapi.
   corrispettiviMode: { type: String, enum: ['web', 'art24'], default: 'web' },
   // Documento di default verso privati quando il committente non chiede fattura
   documentoPrivati: { type: String, enum: ['scontrino', 'fattura'], default: 'scontrino' },
@@ -43,6 +46,10 @@ const tenantSchema = new mongoose.Schema({
       pem: STEP,
       pemAttivato: STEP,
       pemConfigurato: STEP,
+      // Openapi
+      openapiConfig: STEP,
+      codiceDestinatario: STEP, // manuale: PIC7CPS registrato sul portale AdE per le fatture passive
+      storeOnline: STEP,
     },
   },
 
@@ -58,6 +65,26 @@ const tenantSchema = new mongoose.Schema({
     pemRegistrationKeyEnc: { type: String, select: false },
     pemStatus: { type: String, enum: ['sconosciuto', 'online', 'offline', 'inattivo'], default: 'sconosciuto' },
     pemLastCheckAt: Date,
+  },
+
+  // Openapi: configurazione IT (chiave = partita IVA), store (PEM) e stato del rinnovo
+  openapi: {
+    configuredAt: Date,
+    storeId: String,
+    storeLabel: String,
+    pemSerial: String,
+    storeStatus: String, // NEW | REGISTERED | ACTIVATED | ONLINE | OFFLINE | DISCARDED | ERROR
+    operationalStatus: String, // OPEN | CLOSED | CLOSING | INACTIVE
+    storeActive: Boolean,
+    paidUntil: Date,
+    deactivatedReason: String,
+    renewalNoticeSentAt: Date,
+    customerInvoice: Boolean,
+    supplierInvoice: Boolean,
+    eReceipts: Boolean,
+    lastCloseAt: Date,
+    lastCloseError: String,
+    lastCheckAt: Date,
   },
 
   attivo: { type: Boolean, default: true },

@@ -13,9 +13,11 @@ function createApp() {
   app.use(helmet());
   app.use(cors({ origin: env.CLIENT_ORIGIN, credentials: false }));
   app.use(express.json({ limit: '5mb' }));
+  // callback Openapi con method "POST" (form-urlencoded): il JSON arriva nel campo "data"
+  app.use('/api/webhooks/openapi', express.urlencoded({ extended: false, limit: '5mb' }));
   if (env.NODE_ENV !== 'test') app.use(morgan('tiny'));
 
-  app.get('/api/health', (_req, res) => res.json({ ok: true, acube: env.ACUBE_ENV }));
+  app.get('/api/health', (_req, res) => res.json({ ok: true, acube: env.ACUBE_ENV, openapi: env.OPENAPI_ENV }));
   app.use('/api/auth', require('./routes/auth'));
   app.use('/api/webhooks', require('./routes/webhooks'));
   app.use('/api/studio', require('./routes/studio'));

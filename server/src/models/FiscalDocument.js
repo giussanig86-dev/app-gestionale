@@ -1,4 +1,8 @@
-/** Documento fiscale emesso: fattura SdI, fattura semplificata o scontrino (binario A o B). */
+/**
+ * Documento fiscale emesso: fattura SdI, fattura semplificata o scontrino.
+ * Il sottodocumento `acube` contiene i riferimenti presso il fornitore (A-Cube o Openapi,
+ * vedi `fornitore`): uuid = id del documento sul fornitore.
+ */
 const mongoose = require('mongoose');
 const { tenantRef } = require('./_common');
 
@@ -20,7 +24,8 @@ const fiscalDocumentSchema = new mongoose.Schema({
   customerId: { type: mongoose.Schema.Types.ObjectId, ref: 'Customer' },
   driverId: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
   tipo: { type: String, enum: ['fattura', 'fattura_semplificata', 'scontrino', 'nota_credito'], required: true },
-  canale: { type: String, enum: ['sdi', 'web_ade', 'art24'], required: true },
+  canale: { type: String, enum: ['sdi', 'web_ade', 'art24', 'openapi'], required: true },
+  fornitore: { type: String, enum: ['acube', 'openapi'], default: 'acube' },
   // fatture: numero interno; scontrini: numero AdE (document_number) quando disponibile
   numero: String,
   data: { type: Date, required: true, index: true },

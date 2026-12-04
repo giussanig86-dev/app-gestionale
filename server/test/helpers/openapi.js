@@ -1,4 +1,4 @@
-/** Valida i payload generati contro gli schemi delle OpenAPI A-Cube in docs/openapi. */
+/** Valida i payload generati contro gli schemi OpenAPI (A-Cube e Openapi) in docs/openapi. */
 const fs = require('fs');
 const path = require('path');
 const Ajv2020 = require('ajv/dist/2020');
@@ -51,4 +51,14 @@ function requestValidator(file, method, apiPath, contentType) {
   };
 }
 
-module.exports = { requestValidator };
+/** Valida contro un componente (es. "POSTEReceipt") invece che contro il corpo di un'operazione. */
+function schemaValidator(file, name) {
+  const { ajv } = ajvFor(file);
+  const validate = ajv.compile({ $ref: `spec#/components/schemas/${name}` });
+  return (payload) => {
+    const ok = validate(payload);
+    return { ok, errors: ok ? [] : validate.errors.map((e) => `${e.instancePath} ${e.message} ${JSON.stringify(e.params)}`) };
+  };
+}
+
+module.exports = { requestValidator, schemaValidator };

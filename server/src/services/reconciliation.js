@@ -1,7 +1,8 @@
 /**
- * Riconciliazione corrispettivi (§6): totali del gestionale vs A-Cube.
- *  - binario A: GET /receipts (le daily-receipt-reports sono solo file, senza totali);
- *  - binario B: ricevute del PEM via MF1.
+ * Riconciliazione corrispettivi (§6): totali del gestionale vs fornitore.
+ *  - A-Cube binario A: GET /receipts (le daily-receipt-reports sono solo file, senza totali);
+ *  - A-Cube binario B: ricevute del PEM via MF1;
+ *  - Openapi: GET /IT-e-receipts (paginazione skip/limit).
  */
 const FiscalDocument = require('../models/FiscalDocument');
 const CashRegister = require('../models/CashRegister');
@@ -31,13 +32,19 @@ function localTotals(docs) {
 function remoteTotals(receipts, dateField = 'document_date') {
   const out = {};
   for (const r of receipts) {
-    if (r.status === 'failed' || r.status === 'voided') continue;
+    if (['failed', 'voided', 'error'].includes(r.status)) continue;
     const day = String(r[dateField] || r.created_at || '').slice(0, 10);
     if (!day) continue;
     const sign = r.type === 'sale' ? 1 : r.type === 'return' ? -1 : 0;
     out[day] = (out[day] || 0) + sign * toCents(r.total_amount);
   }
   return out;
+}
+
+function nextDay(isoDay) {
+  const d = new Date(`${isoDay}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString().slice(0, 10);
 }
 
 async function fetchAll(fn, query) {
@@ -55,7 +62,19 @@ async function reconcile({ tenant, da, a }) {
   const local = localTotals(docs.filter((d) => { const x = isoDateRome(d.data); return x >= da && x <= a; }));
   let remote = {};
   const acube = require('../acube');
-  if (tenant.corrispettiviMode === 'art24') {
+  if (tenant.fornitore === 'openapi') {
+    // filtro per giorno (document_date) e paginazione skip/limit
+    const api = require('../openapi').api();
+    const list = [];
+    for (let day = da; day <= a; day = nextDay(day)) {
+      for (let skip = 0; skip < 5000; skip += 100) {
+        const page = await api.listEReceipts({ fiscal_id: tenant.partitaIva, document_date: day, skip, limit: 100 }, { tenantId: tenant._id, operation: 'openapi.reconcile' }) || [];
+        list.push(...page.map((r) => ({ ...r, document_date: day })));
+        if (page.length < 100) break;
+      }
+    }
+    remote = remoteTotals(list);
+  } else if (tenant.corrispettiviMode === 'art24') {
     const regs = await CashRegister.find({ tenantId: tenant._id }).lean();
     const serials = [...new Set(regs.map((r) => r.pemSerial))];
     const { resolveForReceipt } = require('./cashRegisters');

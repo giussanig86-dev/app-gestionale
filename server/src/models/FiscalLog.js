@@ -1,4 +1,4 @@
-/** Log invii e audit di ogni chiamata fiscale verso A-Cube (payload già ripulito dai segreti). */
+/** Log invii e audit di ogni chiamata fiscale verso A-Cube e Openapi (payload già ripulito dai segreti). */
 const mongoose = require('mongoose');
 
 const fiscalLogSchema = new mongoose.Schema({
@@ -6,7 +6,7 @@ const fiscalLogSchema = new mongoose.Schema({
   userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
   documentId: { type: mongoose.Schema.Types.ObjectId, ref: 'FiscalDocument', index: true },
   operation: String,
-  channel: { type: String, enum: ['general', 'mf1', 'mf2', 'webhook', 'interno'] },
+  channel: { type: String, enum: ['general', 'mf1', 'mf2', 'openapi', 'webhook', 'interno'] },
   method: String,
   path: String,
   status: Number,

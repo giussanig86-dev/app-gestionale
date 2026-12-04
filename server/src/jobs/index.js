@@ -6,6 +6,7 @@ const appointee = require('../services/appointee');
 const { runExport } = require('../services/datevExport');
 const { reconcile } = require('../services/reconciliation');
 const art24Monitor = require('../services/art24Monitor');
+const openapiStore = require('../services/openapiStore');
 const { notify } = require('../services/notifications');
 const { isoDateRome, addDays } = require('../utils/dates');
 
@@ -41,7 +42,7 @@ function startJobs() {
       if (ko.length) {
         await notify({
           livello: 'avviso', tenantId: t._id, titolo: `Differenze corrispettivi ${ieri}`,
-          messaggio: ko.map((r) => r.errore || `${r.data}: gestionale ${r.gestionale} / A-Cube ${r.acube}`).join('; '),
+          messaggio: ko.map((r) => r.errore || `${r.data}: gestionale ${r.gestionale} / fornitore ${r.acube}`).join('; '),
           link: `/studio/clienti/${t._id}`, chiave: `riconciliazione:${t._id}:${ieri}`,
         });
       }
@@ -49,6 +50,10 @@ function startJobs() {
   }), TZ);
   // stato dei PEM art. 24
   cron.schedule('*/30 * * * *', safe('pem', () => art24Monitor.checkAll()), TZ);
+  // Openapi: chiusura fiscale giornaliera degli store (obbligatoria almeno ogni 24 ore)
+  cron.schedule('50 23 * * *', safe('openapi-chiusura', () => openapiStore.closeAll()), TZ);
+  // Openapi: stato degli store, rinnovo annuale, wallet (sintomi) e chiusure mancate
+  cron.schedule('20 * * * *', safe('openapi-monitor', () => openapiStore.checkAll()), TZ);
 }
 
 module.exports = { startJobs };

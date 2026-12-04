@@ -2,7 +2,8 @@
 
 Web app multi-tenant per i circa 200 clienti NCC/taxi dello studio: corse, emissione automatica di
 **fattura elettronica (SdI)** o **scontrino** alla chiusura della corsa, fatture passive e spese,
-export verso **DATEV Koinos** e console dello studio. Le integrazioni fiscali passano da **A-Cube**.
+export verso **DATEV Koinos** e console dello studio. Le integrazioni fiscali passano da **Openapi** (scelto per costo)
+oppure da **A-Cube**: il fornitore si sceglie per cliente (`Tenant.fornitore`).
 
 Stack: Node 20+ / Express / MongoDB (Mongoose) · React 19 / Vite / Tailwind 4. È lo stesso stack di
 `app-taxi` e `app-gestionale`, quindi lo stesso hosting (Render + MongoDB Atlas).
@@ -10,18 +11,21 @@ Stack: Node 20+ / Express / MongoDB (Mongoose) · React 19 / Vite / Tailwind 4. 
 ```
 server/src
   acube/        client A-Cube: login, HTTP con log invii, API generale, MF1 (mTLS), MF2
+  openapi/      client Openapi Invoice (/IT-*): configurazione, store, cassieri, E-Receipts, fatture XML
   fiscal/       motore fiscale puro: regole IVA, righe, fattura, scontrino, stati, errori
-  providers/    ReceiptProvider + WebAdeProvider (binario A) + Art24Provider (binario B)
+  providers/    ReceiptProvider + WebAdeProvider (A-Cube A) + Art24Provider (A-Cube B) + OpenapiEReceiptProvider
   services/     emissione, coda errori, incaricato, onboarding, webhook, export, riconciliazione
   routes/       /api/auth, /api/studio (console), /api/t (cliente), /api/webhooks
   models/       Tenant, User, Vehicle, Customer, Ride, FiscalDocument, PassiveInvoice, Expense,
                 TaxRule, Setting, Appointee, CashRegister, RetryJob, FiscalLog, AuditLog, ...
-  jobs/         re-invii (5'), scadenzario incaricato (08:00), export (02:30), riconciliazione (04:00), PEM (30')
+  jobs/         re-invii (5'), scadenzario incaricato (08:00), export (02:30), riconciliazione (04:00), PEM (30'),
+                Openapi: chiusura giornaliera store (23:50), controllo store/rinnovo/wallet (ogni ora)
 client/src/pages
   studio/       clienti con semaforo, dettaglio e onboarding, incaricato, coda errori, regole IVA
   tenant/       riepilogo, corse, documenti, committenti, veicoli, autisti, spese, export
   autista/      app mobile (PWA) per registrare e chiudere le corse
-docs/openapi    le tre OpenAPI A-Cube (i tre gov-it-api*.json caricati erano identici)
+docs/openapi    le tre OpenAPI A-Cube (i tre gov-it-api*.json caricati erano identici) e l'estratto /IT-* di
+                Openapi Invoice 1.9.1 (openapi-invoice-it.json, generato dalla specifica completa)
 ```
 
 ## Avvio in locale
@@ -30,7 +34,7 @@ Serve un MongoDB (locale o Atlas).
 
 ```bash
 npm install
-cp server/.env.example server/.env   # compilare MONGO_URI, ENCRYPTION_KEY, credenziali A-Cube sandbox
+cp server/.env.example server/.env   # compilare MONGO_URI, ENCRYPTION_KEY, token Openapi e/o credenziali A-Cube sandbox
 SEED_DEMO=true STUDIO_EMAIL=giorgio@example.it STUDIO_PASSWORD='...' npm run seed
 npm run dev                          # API su :4000, client su :5173
 npm test                             # test automatici del server
@@ -111,6 +115,50 @@ autisti vedono solo il proprio cliente, lo studio sceglie il cliente con `X-Tena
 12. I payload dei **webhook non sono descritti** nelle OpenAPI: il parsing è tollerante e il payload grezzo finisce nel
     log invii. Va verificato in sandbox.
 
+## Openapi (fornitore alternativo ad A-Cube)
+
+Un solo account Openapi dello studio (`OPENAPI_TOKEN`, ambiente con `OPENAPI_ENV=sandbox|production`); ogni cliente è una
+**configurazione IT** identificata dalla partita IVA. Fatture e scontrini del cliente vanno tutti allo stesso fornitore;
+annulli, resi, PDF e re-invii seguono sempre il canale con cui il documento è stato emesso, anche se il cliente cambia fornitore.
+
+**Onboarding** (console → cliente): anagrafica → `openapiConfig` (configurazione con `customer_invoice`, `supplier_invoice`,
+`e_receipts`, sede, uno store con «Cassa 1», callback `customer-invoice` e `supplier-invoice` su `/api/webhooks/openapi/:event`
+con `Authorization: Bearer <OPENAPI_WEBHOOK_TOKEN>`) → numerazione → `codiceDestinatario` (manuale: il cliente registra
+**PIC7CPS** sul portale Fatture e Corrispettivi per ricevere le passive) → `storeOnline` (il PEM arriva in 60-120 secondi:
+se non è pronto lo step chiede di riprovare) → `testInvio` (validazione XML su `/IT-invoices_validate`). Poi «Crea cassa»
+per ogni autista: registratore di cassa nello store (PATCH) e cassiere (`POST /IT-cashiers`). Nessuna password da custodire.
+
+**Scontrini** (`POST /IT-e-receipts`): sincroni, importi lordi, righe con `id` 1..n (servono per i resi), aliquota `10.00`
+o natura `N2`/`N4`; contanti arrotondati ai 5 centesimi con `rounding_up`/`rounding_down`; i pagamenti quadrano sempre
+con il totale. Annullo = `DELETE`, reso = `PATCH` con le righe. Dopo un errore di rete, prima di ri-emettere si cerca
+uno scontrino «orfano» con lo stesso importo (Openapi non ha chiavi di idempotenza).
+
+**Chiusura giornaliera**: obbligatoria almeno ogni 24 ore mentre lo store è ONLINE, altrimenti i nuovi scontrini vengono
+rifiutati. Il job la esegue alle 23:50 per ogni store ONLINE; se fallisce arriva un avviso critico. Se un'emissione
+viene rifiutata per sessione aperta da oltre 24 ore, il provider chiude e ritenta una volta. Dalla console: «Chiusura
+giornaliera», «Comunica inattività» (festività); l'API copre anche fuori servizio ed emergency report.
+
+**Fatture**: il JSON FatturaPA del motore fiscale viene convertito in XML FPR12 (`fiscal/fatturaXml.js`, con l'ordine
+degli elementi dell'XSD) e inviato a `POST /IT-invoices`. Stati da `details.sdi_status` (BOOKED, SENT, DELIVERED,
+NOT_DELIVERED, ERROR = scarto…). Una fattura scartata si re-invia con lo stesso numero (nuovo invio dell'XML). Le passive
+arrivano dal callback `supplier-invoice` e finiscono tra le fatture passive del cliente.
+
+**Rinnovo e wallet**: ogni store costa 9 €/anno, scalati dal wallet. La specifica **non ha un endpoint di saldo**, quindi
+il job orario legge la configurazione e avvisa lo studio su: `paid_until` entro 45 giorni (critico entro 7), store
+disattivato per mancato pagamento, store OFFLINE/ERROR, cassa in errore, `supplier_invoice` tornato a `false` (Openapi lo
+spegne quando il credito finisce), chiusura mancata da oltre 26 ore. Dalla console: «Rinnova / riattiva store» (1-10 anni)
+e, dopo la ricarica, «Riattiva» la ricezione delle passive. La ricarica del wallet si fa dalla console Openapi.
+
+**Limiti noti**
+- E-Receipts è, secondo la specifica, **abilitabile solo nell'ambiente di test** per ora: in produzione si attende il
+  rilascio di Openapi (le API AdE per i corrispettivi). Le fatture SdI sono già disponibili in produzione.
+- Conservazione sostitutiva (`legal_storage`) non ancora disponibile su Openapi: va fatta con un servizio separato.
+- Nel `oneOf` del corpo di `POST /IT-e-receipts` gli schemi `POSTEReceipt` e `POSTEReceiptProof` si sovrappongono:
+  i test validano contro `POSTEReceipt` e verificano che il corpo non contenga `proof`.
+- I payload dei callback sono descritti solo come `{ data: InvoiceResponse }`: parsing tollerante e payload nel log invii.
+- L'XML FatturaPA è verificato nei test per ordine degli elementi e buona forma, non contro l'XSD ufficiale (non
+  scaricabile da questo ambiente): la verifica completa è lo step `testInvio` in sandbox.
+
 ## Domande aperte per A-Cube (aggiornate)
 
 1. Entratel dello studio come incaricato: lo fa pensare la descrizione dell'endpoint. Confermare.
@@ -134,10 +182,11 @@ autisti vedono solo il proprio cliente, lo studio sceglie il cliente con `X-Tena
 | 6 Console studio | ✅ |
 | 7 Binario B in sandbox | ✅ codice dietro flag; ⏳ prova in sandbox |
 | 8 Go-live | — |
+| Openapi (fatture, E-Receipts, store, wallet) | ✅ codice e test sulla specifica 1.9.1; ⏳ prova in sandbox Openapi |
 
 **Cosa NON è ancora verificato**
-- Nessuna chiamata reale alla sandbox A-Cube: l'ambiente in cui è stato scritto il codice non raggiungeva gli host
-  A-Cube e non c'erano credenziali. I test usano server finti e la validazione dei payload contro le OpenAPI.
+- Nessuna chiamata reale alle sandbox A-Cube e Openapi: l'ambiente in cui è stato scritto il codice non raggiungeva
+  quegli host e non c'erano credenziali. I test usano server finti e la validazione dei payload contro le OpenAPI.
 - Nessun test di integrazione con MongoDB (non disponibile in quell'ambiente). I servizi che scrivono sul DB vanno
   provati con il primo avvio e la sandbox.
 - Mancano: nota di credito (TD04) per stornare una fattura, upload degli emergency report MF2 dalla UI (l'API client

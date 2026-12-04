@@ -15,14 +15,16 @@ const { totals } = require('../fiscal/lines');
 const { resolveRule } = require('../fiscal/taxRules');
 const { chooseDocument, invoiceRecipientProblems } = require('../fiscal/documentChoice');
 const { buildInvoice } = require('../fiscal/invoiceBuilder');
-const { INVOICE_MARKING } = require('../fiscal/status');
+const { INVOICE_MARKING, fromOpenapiInvoice } = require('../fiscal/status');
+const { toFatturaXml } = require('../fiscal/fatturaXml');
 const { classify } = require('../fiscal/errorClassifier');
-const { getReceiptProvider } = require('../providers');
+const { getReceiptProvider, providerForDocument, receiptChannel } = require('../providers');
 const { isoDateRome } = require('../utils/dates');
 const { getSettings } = require('./settings');
 const retryQueue = require('./retryQueue');
 
 const acube = () => require('../acube');
+const openapi = () => require('../openapi');
 
 async function loadRules(tenantId) {
   return TaxRule.find({ attiva: true, $or: [{ tenantId: null }, { tenantId }] }).lean();
@@ -80,7 +82,8 @@ async function closeRide(rideId, { tenantId, user, fine } = {}) {
     customerId: customer?._id,
     driverId: ride.driverId || user?._id,
     tipo,
-    canale: tipo === 'fattura' ? 'sdi' : tenant.corrispettiviMode === 'art24' ? 'art24' : 'web_ade',
+    canale: tipo === 'fattura' ? 'sdi' : receiptChannel(tenant),
+    fornitore: tenant.fornitore || 'acube',
     data: ride.fine,
     righe: lines,
     totaleImponibile: t.totaleImponibile,
@@ -106,7 +109,7 @@ async function nextInvoiceNumber(tenant, date) {
 }
 
 /**
- * Invia (o re-invia) un documento. Idempotente rispetto a documenti già accettati da A-Cube.
+ * Invia (o re-invia) un documento. Idempotente rispetto a documenti già accettati dal fornitore.
  */
 async function sendDocument(documentId, { email, fromRetry = false } = {}) {
   const doc = await FiscalDocument.findById(documentId).select('+payload');
@@ -148,20 +151,41 @@ async function sendInvoice(doc, tenant) {
     },
   });
   doc.payload = payload;
+  if ((doc.fornitore || tenant.fornitore) === 'openapi') {
+    // Openapi vuole l'XML FatturaPA; DatiTrasmissione viene riscritto da Openapi
+    doc.fornitore = 'openapi';
+    const inv = await openapi().api().sendInvoice(toFatturaXml(payload), { tenantId: tenant._id, documentId: doc._id, operation: 'openapi.invoice.send' });
+    applyOpenapiInvoice(doc, inv);
+    return;
+  }
   const res = await acube().general().sendInvoice(payload, { tenantId: tenant._id, documentId: doc._id, operation: 'invoice.send' });
   doc.acube = { ...(doc.acube || {}), uuid: res.uuid };
   doc.statoAcube = 'waiting';
   doc.stato = INVOICE_MARKING.waiting;
 }
 
+/** Stato di una fattura Openapi (risposta di invio, GET o callback). */
+function applyOpenapiInvoice(doc, inv = {}) {
+  doc.acube = { ...(doc.acube || {}), uuid: inv.id || doc.acube?.uuid };
+  doc.statoAcube = inv.details?.sdi_status || inv.state || doc.statoAcube || 'NEW';
+  doc.stato = fromOpenapiInvoice(inv) || (doc.stato === 'in_invio' || doc.stato === 'da_inviare' ? 'in_invio' : doc.stato);
+  if (doc.stato === 'scartato') {
+    doc.errore = { categoria: 'sdi_scarto', codice: inv.details?.sdi_status || inv.state, messaggio: String(inv.details?.sdi_message || 'Fattura scartata dallo SdI').slice(0, 1000), at: new Date() };
+  }
+  return doc;
+}
+
 async function sendReceipt(doc, tenant, { email, fromRetry }) {
-  const provider = getReceiptProvider(tenant);
+  // Il canale è quello scelto alla creazione del documento (resta valido nei re-invii)
+  const provider = doc.canale ? providerForDocument(tenant, doc) : getReceiptProvider(tenant);
   const ctx = { tenant, lines: doc.righe, metodoPagamento: doc.metodoPagamento, email, document: doc, driverId: doc.driverId };
 
   // Dopo un errore di rete l'invio potrebbe essere arrivato comunque: prima di ri-emettere
   // si cerca uno scontrino "orfano" (binario A) con lo stesso importo creato dopo il documento.
-  if (fromRetry && provider.canale === 'web_ade' && doc.errore?.categoria === 'rete') {
-    const orphan = await findOrphanWebReceipt(doc, tenant);
+  if (fromRetry && doc.errore?.categoria === 'rete') {
+    let orphan = null;
+    if (provider.canale === 'web_ade') orphan = await findOrphanWebReceipt(doc, tenant);
+    else if (typeof provider.findOrphan === 'function') orphan = await provider.findOrphan({ tenant, document: doc, usedIds: await usedProviderIds(tenant._id) });
     if (orphan) return applyReceiptResult(doc, orphan);
   }
 
@@ -200,11 +224,15 @@ async function findOrphanWebReceipt(doc, tenant) {
     type: 'sale',
     itemsPerPage: 100,
   }, { tenantId: tenant._id, operation: 'receipt.orphan-check' });
-  const used = new Set((await FiscalDocument.find({ tenantId: tenant._id, 'acube.uuid': { $ne: null } }, 'acube.uuid').lean()).map((d) => d.acube.uuid));
+  const used = await usedProviderIds(tenant._id);
   const hit = list.find((r) => !used.has(r.uuid) && Math.abs(Number(r.total_amount) - doc.totale) < 0.005);
   if (!hit) return null;
   const { WEB_RECEIPT } = require('../fiscal/status');
   return { uuid: hit.uuid, statoAcube: hit.status, stato: WEB_RECEIPT[hit.status] || 'in_invio', documentNumber: hit.document_number, transactionId: hit.transaction_id, documentDate: hit.document_date };
+}
+
+async function usedProviderIds(tenantId) {
+  return new Set((await FiscalDocument.find({ tenantId, 'acube.uuid': { $ne: null } }, 'acube.uuid').lean()).map((d) => d.acube.uuid));
 }
 
 async function handleFailure(doc, err) {
@@ -224,8 +252,14 @@ async function handleFailure(doc, err) {
   return doc;
 }
 
-/** Aggiorna lo stato di una fattura leggendo A-Cube (fallback dei webhook). */
+/** Aggiorna lo stato di una fattura leggendo il fornitore (fallback dei webhook). */
 async function refreshInvoice(doc) {
+  if (doc.fornitore === 'openapi') {
+    const inv = await openapi().api().getInvoice(doc.acube.uuid, { tenantId: doc.tenantId, documentId: doc._id, operation: 'openapi.invoice.get' });
+    applyOpenapiInvoice(doc, inv);
+    await doc.save();
+    return doc;
+  }
   const inv = await acube().general().getInvoice(doc.acube.uuid, { tenantId: doc.tenantId, operation: 'invoice.get' });
   if (inv.marking && INVOICE_MARKING[inv.marking]) {
     doc.statoAcube = inv.marking;
@@ -235,4 +269,4 @@ async function refreshInvoice(doc) {
   return doc;
 }
 
-module.exports = { closeRide, sendDocument, prepareLines, nextInvoiceNumber, refreshInvoice, handleFailure, applyReceiptResult };
+module.exports = { closeRide, sendDocument, sendInvoice, prepareLines, nextInvoiceNumber, refreshInvoice, handleFailure, applyReceiptResult, applyOpenapiInvoice };

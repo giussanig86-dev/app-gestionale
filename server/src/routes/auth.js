@@ -15,7 +15,7 @@ router.post('/login', rateLimit({ windowMs: 15 * 60 * 1000, limit: 20 }), asyncH
 }));
 
 router.get('/me', requireAuth, asyncHandler(async (req, res) => {
-  const user = await User.findById(req.user._id).populate('tenantId', 'denominazione nome cognome partitaIva corrispettiviMode tipoAttivita');
+  const user = await User.findById(req.user._id).populate('tenantId', 'denominazione nome cognome partitaIva fornitore corrispettiviMode tipoAttivita');
   res.json(user);
 }));
 
