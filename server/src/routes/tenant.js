@@ -20,6 +20,7 @@ const emission = require('../services/emission');
 const documents = require('../services/documents');
 const { runExport } = require('../services/datevExport');
 const { audit } = require('../services/audit');
+const network = require('../services/network');
 const { isoDateRome } = require('../utils/dates');
 
 const r = express.Router();
@@ -77,7 +78,10 @@ r.get('/rides/:id', asyncHandler(async (req, res) => {
 
 r.post('/rides', validate(S.ride), asyncHandler(async (req, res) => {
   const data = { ...req.body, tenantId: req.tenantId };
-  if (req.user.ruolo === 'autista') data.driverId = req.user._id;
+  if (req.user.ruolo === 'autista') { data.driverId = req.user._id; data.stato = 'aperta'; }
+  if (data.stato === 'prenotata' && data.driverId) data.stato = 'assegnata';
+  if (data.stato === 'prenotata' && req.query.chiudi === 'true') throw new AppError('Una prenotazione non si chiude alla creazione', 422);
+  if (!data.trasporto) delete data.trasporto;
   await assertOwned(req.tenantId, data);
   const ride = await Ride.create(data);
   // chiusura immediata se la corsa è registrata a fine servizio
@@ -93,8 +97,11 @@ r.post('/rides', validate(S.ride), asyncHandler(async (req, res) => {
 r.patch('/rides/:id', validate(S.ride.partial()), asyncHandler(async (req, res) => {
   const ride = await Ride.findOne({ ...rideFilter(req), _id: req.params.id });
   if (!ride) throw new AppError('Corsa non trovata', 404);
-  if (ride.stato !== 'aperta') throw new AppError('Si modificano solo le corse aperte', 409);
+  if (!['prenotata', 'assegnata', 'aperta'].includes(ride.stato)) throw new AppError('Si modificano solo le corse non ancora chiuse', 409);
   if (req.user.ruolo === 'autista') delete req.body.driverId;
+  // lo stato si cambia con le azioni dedicate (assegna, avvia, chiudi, annulla)
+  delete req.body.stato;
+  if (req.body.trasporto === null) { ride.trasporto = undefined; delete req.body.trasporto; }
   await assertOwned(req.tenantId, req.body);
   Object.assign(ride, req.body);
   await ride.save();
@@ -112,9 +119,15 @@ r.post('/rides/:id/close', asyncHandler(async (req, res) => {
 r.post('/rides/:id/cancel', asyncHandler(async (req, res) => {
   const ride = await Ride.findOne({ ...rideFilter(req), _id: req.params.id });
   if (!ride) throw new AppError('Corsa non trovata', 404);
-  if (ride.stato !== 'aperta') throw new AppError('Una corsa chiusa con documento emesso va stornata dal documento', 409);
+  if (!['prenotata', 'assegnata', 'aperta'].includes(ride.stato)) throw new AppError('Una corsa chiusa con documento emesso va stornata dal documento', 409);
+  if (['proposto', 'accettato'].includes(ride.affidamento?.stato)) {
+    const revocata = await network.revoca(req.tenantId, ride._id);
+    ride.affidamento = revocata.affidamento;
+  }
   ride.stato = 'annullata';
   await ride.save();
+  await network.syncFromExternal(ride);
+  await audit(req, 'ride.cancel', { entita: 'ride', entitaId: ride._id });
   res.json(ride);
 }));
 
@@ -124,6 +137,9 @@ async function assertOwned(tenantId, data) {
     if (id && !(await M.exists({ _id: id, tenantId }))) throw new AppError(`${M.modelName} non appartiene al cliente`, 422);
   }
 }
+
+// ── Planning, scadenzario, fornitori, preventivi, statistiche ──
+r.use(require('./operations'));
 
 // ── Documenti fiscali ──
 r.get('/documents', asyncHandler(async (req, res) => {
@@ -205,6 +221,7 @@ r.get('/summary', asyncHandler(async (req, res) => {
     oggi: { totale: sum(today), documenti: today.length },
     mese: { totale: sum(docs), fatture: docs.filter((d) => d.tipo === 'fattura').length, scontrini: docs.filter((d) => d.tipo === 'scontrino').length },
     corseAperte: await Ride.countDocuments({ ...rideFilter(req), stato: 'aperta' }),
+    daAssegnare: await Ride.countDocuments({ tenantId: req.tenantId, stato: 'prenotata' }),
     documentiInErrore: await FiscalDocument.countDocuments({ tenantId: req.tenantId, stato: { $in: ['errore', 'scartato'] } }),
   });
 }));

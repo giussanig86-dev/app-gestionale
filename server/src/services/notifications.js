@@ -16,7 +16,8 @@ function mailer() {
 }
 
 /**
- * @param {object} n { titolo, messaggio, livello, tenantId, destinatario, chiave, link, email }
+ * @param {object} n { titolo, messaggio, livello, tenantId, destinatario, chiave, link, email, emailTo }
+ * `emailTo`: per le notifiche al cliente NCC (destinatario "tenant"), indirizzo a cui inviarle.
  * Con `chiave` la notifica è creata una sola volta (deduplica).
  */
 async function notify(n) {
@@ -33,6 +34,10 @@ async function notify(n) {
     link: n.link,
     chiave: n.chiave,
   });
+  if ((n.destinatario || 'studio') === 'tenant' && n.emailTo) {
+    await sendEmail({ to: n.emailTo, subject: n.titolo, text: `${n.messaggio || ''}\n\n${n.link ? `${env.CLIENT_ORIGIN}${n.link}` : ''}` });
+    return doc;
+  }
   const sendMail = n.email ?? (n.livello === 'critico' || n.livello === 'avviso');
   const t = sendMail && (n.destinatario || 'studio') === 'studio' && env.STUDIO_ALERT_EMAILS.length ? mailer() : null;
   if (t) {
@@ -46,4 +51,17 @@ async function notify(n) {
   return doc;
 }
 
-module.exports = { notify };
+/** Email generica (servizi, preventivi): se SMTP non è configurato restituisce false. */
+async function sendEmail({ to, subject, text }) {
+  const t = mailer();
+  if (!t || !to) return false;
+  try {
+    await t.sendMail({ from: env.SMTP.from, to, subject: `[Gestionale NCC] ${subject}`, text });
+    return true;
+  } catch (e) {
+    console.error('Invio email fallito:', e.message);
+    return false;
+  }
+}
+
+module.exports = { notify, sendEmail };

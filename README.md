@@ -159,6 +159,26 @@ e, dopo la ricarica, «Riattiva» la ricezione delle passive. La ricarica del wa
 - L'XML FatturaPA è verificato nei test per ordine degli elementi e buona forma, non contro l'XSD ufficiale (non
   scaricabile da questo ambiente): la verifica completa è lo step `testInvio` in sandbox.
 
+## Operatività (planning, scadenzario, preventivi, subappalto, prenotazioni online)
+
+Aggiunte per coprire le funzioni dei gestionali NCC di mercato. Menu del cliente: Planning, Preventivi e tariffe,
+Scadenzario, Fornitori, Statistiche; nell'app autista la scheda «Servizi».
+
+| Funzione | Come funziona |
+|---|---|
+| Prenotazioni e assegnazione | Corsa `prenotata` → `assegnata` (autista e mezzo) → `aperta` → `chiusa`. Il planning avvisa (e chiede conferma) se l'autista o il mezzo sono già impegnati, se il servizio è fuori turno o se i passeggeri superano i posti. Con i **turni** il mezzo si propone da solo. L'autista vede i servizi nell'app, dà «Ricevuto» e «Inizia», poi chiude ed emette come prima. |
+| Invio del servizio | Link `/s/<token>` via WhatsApp, Telegram (si apre l'app col testo pronto: niente API a pagamento), email o copia. Si vede quando è aperto e se è confermato o rifiutato. La pagina è anche il **foglio di servizio** stampabile (vettore, servizio, mezzo e licenza). Il token si salva solo come hash e scade 48 ore dopo il servizio. |
+| Scadenzario | Mezzi (revisione, RCA, bollo, tagliando, ZTL, licenza), autisti (patente, CQC, KB, visita medica) e azienda. Avvisi a 30/15/7/1/0 giorni e ogni settimana dopo la scadenza (notifica + email al cliente, job alle 7:30). «Fatto» crea la scadenza successiva se ricorrente. |
+| Tariffe e preventivi | Tratte a prezzo fisso (riconosciute anche con nomi parziali, es. «Malpensa T1» ↔ «Aeroporto Malpensa») oppure quota fissa + €/km con minimo, maggiorazione notturna (22-6) o festiva (domeniche, festivi nazionali, Pasquetta), supplemento passeggeri e arrotondamento. Il preventivo si invia con link `/q/<token>`: se il cliente accetta diventa una corsa prenotata. |
+| Fornitori e subappalto | «Affida a fornitore» con compenso. Se il fornitore è un altro cliente dello studio (stessa P.IVA) che ha attivato «Accetta servizi dalla rete», il servizio gli compare nel planning come prenotazione con committente = chi affida e prezzo = compenso (gli si fattura); accettazione, chiusura o rifiuto tornano indietro in automatico. Altrimenti il fornitore riceve il link. Le statistiche mostrano il margine del subappalto. |
+| Prenotazioni online | Pagina `/prenota/<slug>` attivabile dal cliente, anche in iframe sul suo sito, con le tratte del tariffario. Le richieste arrivano come preventivi «richiesta» (notifica + email). Anti-spam: campo trappola e limite di frequenza. GDPR: consenso esplicito, solo nome e recapiti, cancellati dopo 90 giorni se la richiesta non è confermata. |
+| Voli e treni | Numero di volo/treno sulla corsa; ogni 10 minuti si aggiornano i servizi tra 3 ore fa e le prossime 12 (AviationStack per i voli con `FLIGHT_API_KEY`, ViaggiaTreno per i treni). Ritardi di almeno 15 minuti o cancellazioni generano un avviso. Navi: solo a mano. |
+| Statistiche | Corse chiuse e incassi per mese, autista, mezzo, committente e provenienza (manuale, preventivo, online, rete). |
+
+**Non verificato qui**: le chiamate reali ad AviationStack e ViaggiaTreno (rete bloccata nell'ambiente di sviluppo: i
+parser sono testati su risposte di esempio; ViaggiaTreno è un servizio pubblico non documentato e può cambiare) e i
+flussi che scrivono sul DB (manca MongoDB). Le pagine sono state provate nel browser con dati simulati.
+
 ## Domande aperte per A-Cube (aggiornate)
 
 1. Entratel dello studio come incaricato: lo fa pensare la descrizione dell'endpoint. Confermare.

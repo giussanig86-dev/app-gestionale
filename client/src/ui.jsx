@@ -59,6 +59,12 @@ const BADGE = {
   ok: 'bg-green-100 text-green-800', in_scadenza: 'bg-amber-100 text-amber-800', scaduta: 'bg-red-100 text-red-800', errore_auth: 'bg-red-100 text-red-800',
   aperta: 'bg-blue-100 text-blue-800', chiusa: 'bg-green-100 text-green-800', annullata: 'bg-slate-200 text-slate-600',
   bloccato: 'bg-red-100 text-red-800', in_attesa: 'bg-amber-100 text-amber-800',
+  prenotata: 'bg-amber-100 text-amber-800', assegnata: 'bg-indigo-100 text-indigo-800',
+  proposto: 'bg-amber-100 text-amber-800', completato: 'bg-green-100 text-green-800', revocato: 'bg-slate-200 text-slate-600',
+  richiesta: 'bg-amber-100 text-amber-800', bozza: 'bg-slate-100 text-slate-700', scaduto: 'bg-slate-200 text-slate-600', convertito: 'bg-green-100 text-green-800',
+  critico: 'bg-red-100 text-red-800', avviso: 'bg-amber-100 text-amber-800', info: 'bg-blue-100 text-blue-800',
+  'in volo': 'bg-blue-100 text-blue-800', 'in viaggio': 'bg-blue-100 text-blue-800', atterrato: 'bg-green-100 text-green-800', arrivato: 'bg-green-100 text-green-800',
+  cancellato: 'bg-red-100 text-red-800', soppresso: 'bg-red-100 text-red-800', dirottato: 'bg-red-100 text-red-800', programmato: 'bg-slate-100 text-slate-700',
 };
 
 export function Badge({ value, label }) {
@@ -90,6 +96,14 @@ export function Table({ columns, rows, empty = 'Nessun elemento', rowKey = (r) =
       </table>
     </div>
   );
+}
+
+/** Stato del volo/treno di una corsa (badge compatto). */
+export function TrasportoBadge({ t }) {
+  if (!t?.numero) return null;
+  const ora = t.stimato ? new Date(t.stimato).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }) : '';
+  const testo = `${t.tipo === 'treno' ? '🚆' : t.tipo === 'nave' ? '⛴' : '✈'} ${t.numero}${t.stato ? ` · ${t.stato}` : ''}${t.ritardoMin ? ` +${t.ritardoMin}′` : ''}${ora ? ` · ${ora}` : ''}`;
+  return <span title={[t.dettaglio, t.errore].filter(Boolean).join(' — ')} className={`inline-block rounded-full px-2 py-0.5 text-xs ${t.errore ? 'bg-slate-100 text-slate-500' : BADGE[t.stato] || 'bg-sky-50 text-sky-800'}`}>{testo}</span>;
 }
 
 /** Form controllato minimale: f.bind('campo') o f.bind('sede.via'). */

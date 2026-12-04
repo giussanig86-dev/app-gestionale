@@ -44,6 +44,10 @@ const env = {
   OPENAPI_WEBHOOK_TOKEN: e.OPENAPI_WEBHOOK_TOKEN || '',
   // Fornitore fiscale di default per i nuovi clienti: acube | openapi
   FORNITORE_DEFAULT: e.FORNITORE_DEFAULT === 'openapi' ? 'openapi' : 'acube',
+  // Monitoraggio voli (AviationStack o compatibile) e treni (ViaggiaTreno)
+  FLIGHT_API_URL: e.FLIGHT_API_URL || 'https://api.aviationstack.com/v1/flights',
+  FLIGHT_API_KEY: e.FLIGHT_API_KEY || '',
+  TRAIN_API_URL: e.TRAIN_API_URL || 'https://www.viaggiatreno.it/infomobilita/resteasy/viaggiatreno',
   STUDIO_ALERT_EMAILS: (e.STUDIO_ALERT_EMAILS || '').split(',').map((s) => s.trim()).filter(Boolean),
   SMTP: {
     host: e.SMTP_HOST || '',

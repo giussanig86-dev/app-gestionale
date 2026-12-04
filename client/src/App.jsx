@@ -1,4 +1,4 @@
-import { Navigate, NavLink, Outlet, Route, Routes } from 'react-router-dom';
+import { Navigate, NavLink, Outlet, Route, Routes, useLocation } from 'react-router-dom';
 import { useAuth } from './auth';
 import Login from './pages/Login';
 import Clienti from './pages/studio/Clienti';
@@ -16,6 +16,14 @@ import Documenti from './pages/tenant/Documenti';
 import Export from './pages/tenant/Export';
 import Autisti from './pages/tenant/Autisti';
 import Autista from './pages/autista/Autista';
+import Planning from './pages/tenant/Planning';
+import Scadenze from './pages/tenant/Scadenze';
+import Preventivi from './pages/tenant/Preventivi';
+import Fornitori from './pages/tenant/Fornitori';
+import Statistiche from './pages/tenant/Statistiche';
+import Servizio from './pages/public/Servizio';
+import Preventivo from './pages/public/Preventivo';
+import Prenota from './pages/public/Prenota';
 
 function Shell({ links }) {
   const { user, logout } = useAuth();
@@ -39,12 +47,17 @@ function Shell({ links }) {
 
 const TENANT_LINKS = [
   { to: '/app', label: 'Riepilogo', end: true },
+  { to: '/app/planning', label: 'Planning' },
   { to: '/app/corse', label: 'Corse' },
+  { to: '/app/preventivi', label: 'Preventivi e tariffe' },
   { to: '/app/documenti', label: 'Documenti fiscali' },
   { to: '/app/committenti', label: 'Committenti' },
   { to: '/app/veicoli', label: 'Veicoli' },
   { to: '/app/autisti', label: 'Autisti' },
+  { to: '/app/scadenze', label: 'Scadenzario' },
+  { to: '/app/fornitori', label: 'Fornitori' },
   { to: '/app/spese', label: 'Spese' },
+  { to: '/app/statistiche', label: 'Statistiche' },
   { to: '/app/export', label: 'Export DATEV' },
 ];
 
@@ -66,7 +79,12 @@ function Home() {
 const tenantRoutes = (
   <>
     <Route index element={<Dashboard />} />
+    <Route path="planning" element={<Planning />} />
     <Route path="corse" element={<Corse />} />
+    <Route path="preventivi" element={<Preventivi />} />
+    <Route path="scadenze" element={<Scadenze />} />
+    <Route path="fornitori" element={<Fornitori />} />
+    <Route path="statistiche" element={<Statistiche />} />
     <Route path="documenti" element={<Documenti />} />
     <Route path="committenti" element={<Committenti />} />
     <Route path="veicoli" element={<Veicoli />} />
@@ -76,7 +94,27 @@ const tenantRoutes = (
   </>
 );
 
+/** Pagine pubbliche (link inviati ad autisti, fornitori e clienti; modulo di prenotazione). */
+const PUBLIC = /^\/(s|q|prenota)\//;
+function PublicRoutes() {
+  return (
+    <div className="min-h-screen bg-white">
+      <Routes>
+        <Route path="/s/:token" element={<Servizio />} />
+        <Route path="/q/:token" element={<Preventivo />} />
+        <Route path="/prenota/:slug" element={<Prenota />} />
+      </Routes>
+    </div>
+  );
+}
+
 export default function App() {
+  const { pathname } = useLocation();
+  if (PUBLIC.test(pathname)) return <PublicRoutes />;
+  return <PrivateApp />;
+}
+
+function PrivateApp() {
   const { user, loading } = useAuth();
   if (loading) return <div className="p-6 text-sm text-slate-500">Caricamento…</div>;
   if (!user) return <Routes><Route path="*" element={<Login />} /></Routes>;

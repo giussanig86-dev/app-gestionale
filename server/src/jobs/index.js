@@ -8,6 +8,9 @@ const { reconcile } = require('../services/reconciliation');
 const art24Monitor = require('../services/art24Monitor');
 const openapiStore = require('../services/openapiStore');
 const { notify } = require('../services/notifications');
+const deadlines = require('../services/deadlines');
+const quotes = require('../services/quotes');
+const tracking = require('../services/tracking');
 const { isoDateRome, addDays } = require('../utils/dates');
 
 const TZ = { timezone: 'Europe/Rome' };
@@ -54,6 +57,12 @@ function startJobs() {
   cron.schedule('50 23 * * *', safe('openapi-chiusura', () => openapiStore.closeAll()), TZ);
   // Openapi: stato degli store, rinnovo annuale, wallet (sintomi) e chiusure mancate
   cron.schedule('20 * * * *', safe('openapi-monitor', () => openapiStore.checkAll()), TZ);
+  // scadenzario mezzi e autisti (avvisi a 30/15/7/1/0 giorni e dopo la scadenza)
+  cron.schedule('30 7 * * *', safe('scadenze', () => deadlines.checkAll()), TZ);
+  // preventivi scaduti e cancellazione dei recapiti delle richieste online vecchie (GDPR)
+  cron.schedule('15 3 * * *', safe('preventivi', () => quotes.housekeeping()), TZ);
+  // stato di voli e treni dei servizi imminenti
+  cron.schedule('*/10 * * * *', safe('tracking', () => tracking.refreshAll()), TZ);
 }
 
 module.exports = { startJobs };

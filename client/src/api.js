@@ -15,12 +15,17 @@ export async function api(path, { method = 'GET', body, raw } = {}) {
     },
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
-  if (res.status === 401 && !path.startsWith('/auth/login')) { setToken(null); window.location.href = '/login'; }
+  if (res.status === 401 && !path.startsWith('/auth/login')) {
+    setToken(null);
+    // le pagine pubbliche (link a servizi, preventivi, prenotazione) restano dove sono
+    if (!/^\/(s|q|prenota)\//.test(window.location.pathname)) window.location.href = '/login';
+  }
   if (raw) return res;
   const data = await res.json().catch(() => null);
   if (!res.ok) {
     const err = new Error(data?.error || `Errore ${res.status}`);
     err.details = data?.details;
+    err.status = res.status;
     throw err;
   }
   return data;
@@ -39,4 +44,8 @@ export async function download(path, filename) {
 export const eur = (n) => (n ?? 0).toLocaleString('it-IT', { style: 'currency', currency: 'EUR' });
 export const dt = (d) => (d ? new Date(d).toLocaleString('it-IT', { dateStyle: 'short', timeStyle: 'short' }) : '');
 export const day = (d) => (d ? new Date(d).toLocaleDateString('it-IT') : '');
+export const hm = (d) => (d ? new Date(d).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }) : '');
+/** Data (YYYY-MM-DD) spostata di n giorni. */
+export const addDays = (iso, n) => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+export const toLocalInput = (d) => { const x = new Date(d); x.setMinutes(x.getMinutes() - x.getTimezoneOffset()); return x.toISOString().slice(0, 16); };
 export const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Rome' });

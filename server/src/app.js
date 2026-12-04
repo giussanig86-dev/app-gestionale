@@ -22,10 +22,18 @@ function createApp() {
   app.use('/api/webhooks', require('./routes/webhooks'));
   app.use('/api/studio', require('./routes/studio'));
   app.use('/api/t', require('./routes/tenant'));
+  app.use('/api/public', require('./routes/public'));
 
   // In produzione il server serve anche il client compilato
   const dist = path.join(__dirname, '../../client/dist');
   if (fs.existsSync(dist)) {
+    // il modulo di prenotazione si può incorporare in iframe nel sito del cliente NCC
+    app.use('/prenota', (_req, res, next) => {
+      res.removeHeader('X-Frame-Options');
+      const csp = res.get('Content-Security-Policy');
+      if (csp) res.set('Content-Security-Policy', csp.replace(/frame-ancestors [^;]+/, 'frame-ancestors *'));
+      next();
+    });
     app.use(express.static(dist));
     app.get(/^\/(?!api\/).*/, (_req, res) => res.sendFile(path.join(dist, 'index.html')));
   }

@@ -5,7 +5,7 @@ import { Field, Message, clean, useAction, useApi, useForm } from '../../ui';
 const nowLocal = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
 
 /** Registrazione corsa: "Chiudi ed emetti" crea la corsa e invia subito fattura o scontrino. */
-export default function RideForm({ onDone, compact = false, showDriver = false }) {
+export default function RideForm({ onDone, compact = false, showDriver = false, prenotazione = false }) {
   const { data: customers, reload: reloadCustomers } = useApi('/t/customers?attivo=true');
   const { data: vehicles } = useApi('/t/vehicles?attivo=true');
   const { data: users } = useApi(showDriver ? '/t/users' : null);
@@ -14,9 +14,14 @@ export default function RideForm({ onDone, compact = false, showDriver = false }
   const [nuovoCliente, setNuovoCliente] = useState(false);
   const v = f.values;
 
-  async function save(chiudi) {
+  async function save(chiudi, prenota = false) {
+    const { trasportoTipo, trasportoNumero, ...rest } = v;
     const body = clean({
-      ...v,
+      ...rest,
+      ...(prenota ? { stato: 'prenotata' } : {}),
+      passeggeri: v.passeggeri ? Number(v.passeggeri) : undefined,
+      durataStimataMin: v.durataStimataMin ? Number(v.durataStimataMin) : undefined,
+      trasporto: trasportoNumero ? { tipo: trasportoTipo || 'volo', numero: trasportoNumero } : undefined,
       inizio: new Date(v.inizio).toISOString(),
       tariffa: Number(v.tariffa || 0),
       pedaggi: Number(v.pedaggi || 0),
@@ -26,8 +31,8 @@ export default function RideForm({ onDone, compact = false, showDriver = false }
     const r = await run(() => api(`/t/rides${chiudi ? '?chiudi=true' : ''}`, { method: 'POST', body }));
     if (!r) return;
     const d = r.document;
-    setMsg({ type: d?.stato === 'errore' ? 'err' : 'ok', text: d ? `${d.tipo === 'fattura' ? 'Fattura' : 'Scontrino'} ${d.numero || ''}: ${d.stato.replaceAll('_', ' ')}${d.errore ? ` — ${d.errore.messaggio}` : ''}` : 'Corsa salvata' });
-    f.setValues({ ...f.values, tariffa: '', pedaggi: '', km: '', extra: [], partenza: '', arrivo: '', inizio: nowLocal(), customerId: v.customerId });
+    setMsg({ type: d?.stato === 'errore' ? 'err' : 'ok', text: d ? `${d.tipo === 'fattura' ? 'Fattura' : 'Scontrino'} ${d.numero || ''}: ${d.stato.replaceAll('_', ' ')}${d.errore ? ` — ${d.errore.messaggio}` : ''}` : prenota ? 'Prenotazione salvata: assegnala dal planning' : 'Corsa salvata' });
+    f.setValues({ ...f.values, tariffa: '', pedaggi: '', km: '', extra: [], partenza: '', arrivo: '', passeggeri: '', trasportoNumero: '', inizio: nowLocal(), customerId: v.customerId });
     onDone?.(r);
   }
 
@@ -58,6 +63,14 @@ export default function RideForm({ onDone, compact = false, showDriver = false }
         <Field label="Documento"><select className="input" {...f.bind('documentoRichiesto')}>
           <option value="auto">Automatico</option><option value="scontrino">Scontrino</option><option value="fattura">Fattura</option><option value="nessuno">Nessuno</option>
         </select></Field>
+        <Field label="Passeggeri"><input className="input" type="number" min="1" max="60" {...f.bind('passeggeri')} /></Field>
+        <Field label="Volo / treno da attendere">
+          <div className="flex gap-2">
+            <select className="input w-24" {...f.bind('trasportoTipo')}><option value="volo">Volo</option><option value="treno">Treno</option><option value="nave">Nave</option></select>
+            <input className="input uppercase" placeholder="es. AZ1234" {...f.bind('trasportoNumero')} />
+          </div>
+        </Field>
+        {prenotazione && <Field label="Durata stimata (min)"><input className="input" type="number" min="5" step="5" placeholder="60" {...f.bind('durataStimataMin')} /></Field>}
         {showDriver && <Field label="Autista"><select className="input" {...f.bind('driverId')}><option value="">—</option>{(users || []).filter((u) => u.ruolo !== 'studio').map((u) => <option key={u._id} value={u._id}>{u.nome} {u.cognome}</option>)}</select></Field>}
       </div>
       {nuovoCliente && <QuickCustomer onCreated={async (c) => { await reloadCustomers(); f.set('customerId', c._id); setNuovoCliente(false); }} />}
@@ -74,8 +87,15 @@ export default function RideForm({ onDone, compact = false, showDriver = false }
       </div>
       <Message msg={msg} />
       <div className="flex flex-wrap gap-2">
-        <button className="btn-primary px-5 py-3 text-base" disabled={busy} type="submit">Chiudi corsa ed emetti</button>
-        <button className="btn-secondary" disabled={busy} type="button" onClick={() => save(false)}>Salva come aperta</button>
+        {prenotazione ? (
+          <button className="btn-primary px-5 py-3 text-base" disabled={busy} type="button" onClick={() => save(false, true)}>Salva prenotazione</button>
+        ) : (
+          <>
+            <button className="btn-primary px-5 py-3 text-base" disabled={busy} type="submit">Chiudi corsa ed emetti</button>
+            <button className="btn-secondary" disabled={busy} type="button" onClick={() => save(false)}>Salva come aperta</button>
+            {showDriver && <button className="btn-secondary" disabled={busy} type="button" onClick={() => save(false, true)}>Salva come prenotazione</button>}
+          </>
+        )}
       </div>
     </form>
   );

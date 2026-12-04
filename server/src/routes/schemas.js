@@ -67,6 +67,15 @@ const ride = z.object({
   documentoRichiesto: z.enum(['auto', 'fattura', 'scontrino', 'nessuno']).default('auto'),
   riferimentoPasseggero: z.string().max(60).optional(),
   note: z.string().max(500).optional(),
+  // prenotazione: nasce "prenotata" (da assegnare) invece che "aperta"
+  stato: z.enum(['prenotata', 'aperta']).optional(),
+  passeggeri: z.number().int().min(1).max(60).optional(),
+  durataStimataMin: z.number().int().min(5).max(1440).optional(),
+  trasporto: z.object({
+    tipo: z.enum(['volo', 'treno', 'nave']),
+    numero: z.string().trim().min(2).max(12),
+    stato: z.string().max(60).optional(),
+  }).nullable().optional(),
 });
 
 const vehicle = z.object({
@@ -132,7 +141,103 @@ const openapiOffline = z.object({
 });
 const openapiInactivity = z.object({ start_at: dt, end_at: dt });
 
+// ── Planning, scadenzario, fornitori, tariffe, preventivi ──
+const shift = z.object({
+  driverId: objectId,
+  vehicleId: objectId.optional(),
+  inizio: z.coerce.date(),
+  fine: z.coerce.date(),
+  note: z.string().max(200).optional(),
+}).refine((x) => x.fine > x.inizio, { message: 'Il turno deve finire dopo l\'inizio', path: ['fine'] });
+
+const DEADLINE_TIPI = ['revisione', 'assicurazione', 'bollo', 'tagliando', 'licenza', 'ztl', 'patente', 'cqc', 'kb', 'visita_medica', 'altro'];
+const deadline = z.object({
+  soggetto: z.enum(['veicolo', 'autista', 'azienda']),
+  vehicleId: objectId.optional(),
+  userId: objectId.optional(),
+  tipo: z.enum(DEADLINE_TIPI),
+  descrizione: z.string().max(200).optional(),
+  scadenza: z.coerce.date(),
+  ricorrenzaMesi: z.number().int().min(1).max(120).nullable().optional(),
+  avvisi: z.array(z.number().int().min(0).max(365)).max(8).optional(),
+  note: z.string().max(300).optional(),
+}).refine((x) => (x.soggetto !== 'veicolo' || x.vehicleId) && (x.soggetto !== 'autista' || x.userId), { message: 'Indica il mezzo o l\'autista', path: ['soggetto'] });
+
+const supplier = z.object({
+  denominazione: z.string().min(1).max(80),
+  partitaIva: z.string().regex(/^\d{11}$/, 'Partita IVA di 11 cifre').optional().or(z.literal('').transform(() => undefined)),
+  email: z.string().email().optional().or(z.literal('').transform(() => undefined)),
+  telefono: z.string().max(20).optional(),
+  note: z.string().max(300).optional(),
+  attivo: z.boolean().optional(),
+});
+
+const tariff = z.object({
+  nome: z.string().min(1).max(60),
+  tipoServizio: z.enum(['urbano', 'extraurbano', '*']).default('*'),
+  quotaFissa: z.number().min(0).default(0),
+  perKm: z.number().min(0).default(0),
+  minimo: z.number().min(0).default(0),
+  passeggeriInclusi: z.number().int().min(1).default(4),
+  supplementoPasseggero: z.number().min(0).default(0),
+  maggiorazioneNotturnaPct: z.number().min(0).max(200).default(0),
+  maggiorazioneFestivaPct: z.number().min(0).max(200).default(0),
+  arrotondamento: z.union([z.literal(0), z.literal(0.5), z.literal(1), z.literal(5)]).default(0),
+  tratte: z.array(z.object({ da: z.string().min(1).max(100), a: z.string().min(1).max(100), prezzo: z.number().min(0), bidirezionale: z.boolean().default(true) })).max(300).default([]),
+  predefinita: z.boolean().default(false),
+  attiva: z.boolean().default(true),
+});
+
+const quoteServizio = z.object({
+  inizio: z.coerce.date().optional(),
+  partenza: z.string().max(200).optional(),
+  arrivo: z.string().max(200).optional(),
+  km: z.number().min(0).optional(),
+  tipoServizio: z.enum(['urbano', 'extraurbano']).default('extraurbano'),
+  passeggeri: z.number().int().min(1).max(60).optional(),
+  trasportoTipo: z.enum(['volo', 'treno', 'nave']).optional(),
+  trasportoNumero: z.string().max(12).optional(),
+  note: z.string().max(500).optional(),
+});
+const quote = z.object({
+  customerId: objectId.optional(),
+  contatto: z.object({ nome: z.string().max(80).optional(), email: z.string().email().optional().or(z.literal('').transform(() => undefined)), telefono: z.string().max(20).optional() }).optional(),
+  servizio: quoteServizio,
+  tariffId: objectId.optional(),
+  righe: z.array(z.object({ descrizione: z.string().min(1).max(200), importo: z.number() })).max(30).optional(),
+  validoFino: z.coerce.date().optional(),
+  note: z.string().max(500).optional(),
+});
+
+const onlineBooking = z.object({
+  nome: z.string().min(2).max(80),
+  email: z.string().email().max(120).optional().or(z.literal('').transform(() => undefined)),
+  telefono: z.string().max(20).optional(),
+  inizio: z.coerce.date(),
+  partenza: z.string().min(2).max(200),
+  arrivo: z.string().min(2).max(200),
+  passeggeri: z.coerce.number().int().min(1).max(60).optional(),
+  trasportoTipo: z.enum(['volo', 'treno', 'nave']).optional().or(z.literal('').transform(() => undefined)),
+  trasportoNumero: z.string().max(12).optional(),
+  note: z.string().max(500).optional(),
+  consenso: z.literal(true, { errorMap: () => ({ message: 'Serve il consenso al trattamento dei dati' }) }),
+  website: z.string().max(200).optional(), // honeypot: se compilato la richiesta si ignora
+});
+
+const tenantSettings = z.object({
+  rete: z.object({ accettaAffidamenti: z.boolean() }).optional(),
+  prenotazioniOnline: z.object({
+    attiva: z.boolean(),
+    slug: z.string().regex(/^[a-z0-9-]{3,40}$/, 'Solo minuscole, numeri e trattini (3-40)').optional(),
+    messaggio: z.string().max(500).optional(),
+    tariffId: objectId.nullable().optional(),
+    mostraPrezzi: z.boolean().default(true),
+    telefono: z.string().max(20).optional(),
+  }).optional(),
+});
+
 module.exports = {
+  shift, deadline, supplier, tariff, quote, onlineBooking, tenantSettings,
   objectId, address, tenant, customer, ride, vehicle, expense, user, taxRule, appointee, credentials,
   openapiRenew, openapiOffline, openapiInactivity,
 };

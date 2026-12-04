@@ -87,6 +87,20 @@ const tenantSchema = new mongoose.Schema({
     lastCheckAt: Date,
   },
 
+  // Rete tra colleghi: ricevere servizi in subappalto da altri clienti dello studio
+  rete: {
+    accettaAffidamenti: { type: Boolean, default: false },
+  },
+  // Prenotazioni online (pagina pubblica /prenota/:slug, anche in iframe sul sito del cliente)
+  prenotazioniOnline: {
+    attiva: { type: Boolean, default: false },
+    slug: { type: String, trim: true, lowercase: true, match: /^[a-z0-9-]{3,40}$/, index: { unique: true, sparse: true } },
+    messaggio: { type: String, trim: true, maxlength: 500 },
+    tariffId: { type: mongoose.Schema.Types.ObjectId, ref: 'Tariff' },
+    mostraPrezzi: { type: Boolean, default: true },
+    telefono: { type: String, trim: true, maxlength: 20 },
+  },
+
   attivo: { type: Boolean, default: true },
   note: String,
 }, { timestamps: true });
