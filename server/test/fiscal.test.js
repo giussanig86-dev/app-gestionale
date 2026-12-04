@@ -11,11 +11,25 @@ test('regole IVA: forfettario → N2.2 su ogni voce', () => {
   assert.equal(r.natura, 'N2.2');
 });
 
-test('regole IVA: semplificato urbano esente N4, extraurbano 10%', () => {
+test('regole IVA: NCC 10% sia urbano sia extraurbano (validata)', () => {
+  for (const tipoServizio of ['urbano', 'extraurbano']) {
+    for (const voce of ['corsa', 'extra']) {
+      const r = resolveRule({ regimeFiscale: 'semplificato', tipoAttivita: 'ncc', tipoServizio, voce }, F.rules);
+      assert.deepEqual([r.aliquota, r.natura, r.validata], [10, null, true]);
+    }
+  }
+});
+
+test('regole IVA: taxi urbano esente N4, extraurbano 10%', () => {
   const u = resolveRule({ regimeFiscale: 'semplificato', tipoAttivita: 'taxi', tipoServizio: 'urbano', voce: 'corsa' }, F.rules);
-  const e = resolveRule({ regimeFiscale: 'semplificato', tipoAttivita: 'ncc', tipoServizio: 'extraurbano', voce: 'extra' }, F.rules);
+  const e = resolveRule({ regimeFiscale: 'semplificato', tipoAttivita: 'taxi', tipoServizio: 'extraurbano', voce: 'extra' }, F.rules);
   assert.deepEqual([u.aliquota, u.natura], [0, 'N4']);
   assert.deepEqual([e.aliquota, e.natura], [10, null]);
+});
+
+test('regole IVA: il bollo resta N1 anche per gli NCC', () => {
+  const b = resolveRule({ regimeFiscale: 'semplificato', tipoAttivita: 'ncc', tipoServizio: 'urbano', voce: 'bollo' }, F.rules);
+  assert.deepEqual([b.aliquota, b.natura], [0, 'N1']);
 });
 
 test('regole IVA: la regola del tenant prevale su quella generale', () => {

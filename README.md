@@ -46,14 +46,15 @@ preferenza del committente > B2B = fattura > default del cliente per i privati),
 tabella `TaxRule` e invia. Se l'invio fallisce la corsa resta chiusa e il documento va nella coda errori.
 
 **Regole fiscali non cablate.** Aliquote e nature stanno nella tabella `TaxRule` modificabile dalla console
-(vince la regola più specifica; quella del singolo cliente prevale). Default caricati dal seed, **da validare**:
+(vince la regola più specifica; quella del singolo cliente prevale). Default caricati dal seed:
 
-| Regime | Servizio | Aliquota / natura | Riferimento |
-|---|---|---|---|
-| forfettario | tutti | 0, N2.2 | art. 1 c. 54-89 L. 190/2014 |
-| semplificato | urbano | 0, N4 (esente) | art. 10 c. 1 n. 14 DPR 633/72 |
-| semplificato | extraurbano | 10% | Tab. A parte III n. 127-novies |
-| tutti | riga rivalsa bollo | 0, N1 | art. 15 DPR 633/72 |
+| Regime | Attività | Servizio | Aliquota / natura | Riferimento | Stato |
+|---|---|---|---|---|---|
+| semplificato | NCC | urbano ed extraurbano | 10% | Tab. A parte III n. 127-novies | **validata dallo studio** |
+| forfettario | tutte | tutti | 0, N2.2 | art. 1 c. 54-89 L. 190/2014 | da validare |
+| semplificato | taxi | urbano | 0, N4 (esente) | art. 10 c. 1 n. 14 DPR 633/72 | da validare |
+| semplificato | taxi | extraurbano | 10% | Tab. A parte III n. 127-novies | da validare |
+| tutti | tutte | riga rivalsa bollo | 0, N1 | art. 15 DPR 633/72 | da validare |
 
 Extra e pedaggi seguono il servizio principale, salvo regole specifiche per la voce `extra` o `pedaggio`
 (ad esempio N1 se i pedaggi sono anticipazioni in nome e per conto del cliente). Bollo virtuale da 2 € sulle
@@ -142,4 +143,4 @@ autisti vedono solo il proprio cliente, lo studio sceglie il cliente con `X-Tena
 - Mancano: nota di credito (TD04) per stornare una fattura, upload degli emergency report MF2 dalla UI (l'API client
   c'è), job di retention GDPR (oggi del passeggero si salva solo un riferimento facoltativo di 60 caratteri), bollo
   sugli scontrini esenti.
-- Le regole IVA di default vanno validate da Giorgio prima del go-live.
+- Corse NCC al 10% confermate dallo studio; le altre regole IVA di default (forfettario, taxi, bollo) vanno ancora validate prima del go-live.

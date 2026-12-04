@@ -89,7 +89,10 @@ test('scontrino binario B: valido per POST /v1/mf1/receipts', () => {
   assert.deepEqual(r.payment_details, [{ type: 'cash', amount: '125.40' }]);
   const urb = buildArt24Receipt({ lines: buildLines({ ride: F.rideUrbana, tenant: F.tenantSemplificato, rules: F.rules }), metodoPagamento: 'da_incassare' });
   assertValid(validateMf1Receipt, urb);
-  assert.equal(urb.items[0].vat_rate_code, 'N4');
+  assert.equal(urb.items[0].vat_rate_code, '10.00');
+  const taxi = buildArt24Receipt({ lines: buildLines({ ride: F.rideUrbana, tenant: F.tenantTaxi, rules: F.rules }), metodoPagamento: 'da_incassare' });
+  assertValid(validateMf1Receipt, taxi);
+  assert.equal(taxi.items[0].vat_rate_code, 'N4');
 });
 
 test('codici IVA scontrino', () => {

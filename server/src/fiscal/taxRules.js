@@ -1,16 +1,18 @@
 /**
  * Risoluzione della regola IVA più specifica.
- * Priorità: regola del tenant > regola generale; poi numero di campi specifici (non '*').
+ * Priorità: regola del tenant > regola generale; poi una voce specifica (bollo, pedaggio…) batte
+ * qualsiasi combinazione degli altri campi; infine il numero di campi specifici (non '*').
  */
 const FIELDS = ['regimeFiscale', 'tipoAttivita', 'tipoServizio', 'voce'];
+const WEIGHT = { regimeFiscale: 1, tipoAttivita: 1, tipoServizio: 1, voce: 4 };
 
 function matches(rule, ctx) {
   return FIELDS.every((f) => !rule[f] || rule[f] === '*' || rule[f] === ctx[f]);
 }
 
 function specificity(rule, tenantId) {
-  let s = FIELDS.filter((f) => rule[f] && rule[f] !== '*').length;
-  if (rule.tenantId && tenantId && String(rule.tenantId) === String(tenantId)) s += 10;
+  let s = FIELDS.reduce((acc, f) => acc + (rule[f] && rule[f] !== '*' ? WEIGHT[f] : 0), 0);
+  if (rule.tenantId && tenantId && String(rule.tenantId) === String(tenantId)) s += 100;
   return s;
 }
 

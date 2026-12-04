@@ -14,8 +14,8 @@ const defaultRules = require('../fiscal/defaultRules');
 async function main() {
   await connectDb();
   if (!(await TaxRule.countDocuments({ tenantId: null }))) {
-    await TaxRule.insertMany(defaultRules.map((r) => ({ ...r, tenantId: null, validata: false })));
-    console.log(`Regole IVA di default: ${defaultRules.length} (da validare con Giorgio)`);
+    await TaxRule.insertMany(defaultRules.map((r) => ({ validata: false, ...r, validataIl: r.validata ? new Date() : undefined, tenantId: null })));
+    console.log(`Regole IVA di default: ${defaultRules.length} (quelle non ancora validate vanno confermate dalla console)`);
   }
   const email = process.env.STUDIO_EMAIL || 'studio@example.it';
   if (!(await User.exists({ email }))) {

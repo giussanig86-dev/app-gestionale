@@ -11,6 +11,8 @@ const tenantForfettario = {
 };
 const tenantSemplificato = { ...tenantForfettario, _id: 't2', regimeFiscale: 'semplificato', denominazione: 'NCC Rossi Srl', formaGiuridica: 'societa' };
 
+const tenantTaxi = { ...tenantSemplificato, _id: 't3', denominazione: 'Taxi Rossi Srl', tipoAttivita: 'taxi' };
+
 const hotel = {
   tipo: 'b2b', denominazione: 'Hotel Certosa Srl', partitaIva: '09876543210', codiceDestinatario: 'ABC1234', nazione: 'IT',
   sede: { via: 'Corso Strada Nuova', civico: '10', cap: '27100', comune: 'Pavia', provincia: 'PV', nazione: 'IT' },
@@ -23,4 +25,4 @@ const rideExtra = {
 };
 const rideUrbana = { tipoServizio: 'urbano', partenza: 'Stazione', arrivo: 'Ospedale', tariffa: 18.5, metodoPagamento: 'contanti' };
 
-module.exports = { rules, tenantForfettario, tenantSemplificato, hotel, privato, rideExtra, rideUrbana, sede };
+module.exports = { rules, tenantForfettario, tenantSemplificato, tenantTaxi, hotel, privato, rideExtra, rideUrbana, sede };
